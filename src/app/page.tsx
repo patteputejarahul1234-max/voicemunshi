@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import {
   Language,
+  DomainTab,
   LANGUAGE_LABELS,
   GREETINGS,
   INITIAL_TRANSACTIONS,
@@ -98,7 +99,8 @@ const VIDEO_VISUAL_STEPS: Record<
         "படி 3: பயிர் வலிமைக்கு பொட்டாஷ் உரம் இட்டு, மஞ்சள் ஒட்டும் பொறிகளை வைக்கவும்.",
       ],
     },
-    youtubeSearchUrl: "https://www.youtube.com/results?search_query=tomato+leaf+curl+virus+treatment+telugu+hindi",
+    youtubeSearchUrl:
+      "https://www.youtube.com/results?search_query=tomato+leaf+curl+virus+treatment+telugu+hindi",
   },
   "vid-storage": {
     badge: "Post-Harvest · Zero-Spoilage Storage",
@@ -119,7 +121,8 @@ const VIDEO_VISUAL_STEPS: Record<
         "படி 3: கீரைகளை ஈரமான சணல் பையால் மூடி குளிர்ந்த நிழலில் வைக்கவும்.",
       ],
     },
-    youtubeSearchUrl: "https://www.youtube.com/results?search_query=how+to+store+vegetables+fresh+longer+farmers",
+    youtubeSearchUrl:
+      "https://www.youtube.com/results?search_query=how+to+store+vegetables+fresh+longer+farmers",
   },
 };
 
@@ -134,7 +137,7 @@ const STORAGE_KEY = "voicemunshi_khata_v4";
 export default function VoiceMunshiApp() {
   const [lang, setLang] = useState<Language>("te");
   const [micMode, setMicMode] = useState<"native" | "tenglish">("tenglish");
-  const [activeTab, setActiveTab] = useState<"all" | "retail" | "labour" | "farming" | "education">("all");
+  const [activeTab, setActiveTab] = useState<DomainTab>("all");
   const [isListening, setIsListening] = useState(false);
   const [liveInterimText, setLiveInterimText] = useState("");
   const [typedCommand, setTypedCommand] = useState("");
@@ -245,6 +248,45 @@ export default function VoiceMunshiApp() {
       // Ignore audio context block
     }
   };
+
+  // Dynamic live calculations from ledger
+  const retailTransactions = transactions.filter((t) => t.category === "retail");
+  const labourTransactions = transactions.filter((t) => t.category === "labour");
+  const farmingTransactions = transactions.filter((t) => t.category === "farming");
+
+  const totalSales = transactions
+    .filter((t) => t.type === "sale")
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const todaySales = transactions
+    .filter((t) => t.type === "sale" && t.dateLabel.startsWith("Today"))
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const totalExpenditure = transactions
+    .filter((t) => t.type !== "sale")
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const totalNetProfit = transactions
+    .filter((t) => t.type === "sale")
+    .reduce((acc, t) => acc + t.profit, 0);
+
+  const labourSpend = labourTransactions.reduce((acc, t) => acc + t.amount, 0);
+  const farmingSpend = farmingTransactions.reduce((acc, t) => acc + t.amount, 0);
+
+  const profitByProduct: Record<string, number> = {};
+  transactions
+    .filter((t) => t.type === "sale")
+    .forEach((t) => {
+      const baseName = t.item.split(" (")[0];
+      profitByProduct[baseName] = (profitByProduct[baseName] || 0) + t.profit;
+    });
+
+  const topProductEntry = Object.entries(profitByProduct).sort((a, b) => b[1] - a[1])[0] || [
+    "Rice",
+    640,
+  ];
+  const topProductName = topProductEntry[0];
+  const topProductProfit = topProductEntry[1];
 
   const handleResetDemo = () => {
     if (typeof window !== "undefined") {
@@ -393,7 +435,17 @@ export default function VoiceMunshiApp() {
     }
 
     const { normalized, unitNote } = normalizeLocalUnits(spokenText);
-    const { json, reply } = parseVoiceCommand(normalized, unitCosts);
+    const { json, reply } = parseVoiceCommand(normalized, unitCosts, {
+      activeTab,
+      totalSales,
+      totalExpenditure,
+      totalNetProfit,
+      topProductName,
+      topProductProfit,
+      labourSpend,
+      farmingSpend,
+      reminders,
+    });
 
     const newTxs: Transaction[] = [];
 
@@ -470,45 +522,6 @@ export default function VoiceMunshiApp() {
     speakText(chosenReply, lang);
   };
 
-  // Dynamic live calculations
-  const retailTransactions = transactions.filter((t) => t.category === "retail");
-  const labourTransactions = transactions.filter((t) => t.category === "labour");
-  const farmingTransactions = transactions.filter((t) => t.category === "farming");
-
-  const totalSales = transactions
-    .filter((t) => t.type === "sale")
-    .reduce((acc, t) => acc + t.amount, 0);
-
-  const todaySales = transactions
-    .filter((t) => t.type === "sale" && t.dateLabel.startsWith("Today"))
-    .reduce((acc, t) => acc + t.amount, 0);
-
-  const totalExpenditure = transactions
-    .filter((t) => t.type !== "sale")
-    .reduce((acc, t) => acc + t.amount, 0);
-
-  const totalNetProfit = transactions
-    .filter((t) => t.type === "sale")
-    .reduce((acc, t) => acc + t.profit, 0);
-
-  const labourSpend = labourTransactions.reduce((acc, t) => acc + t.amount, 0);
-  const farmingSpend = farmingTransactions.reduce((acc, t) => acc + t.amount, 0);
-
-  const profitByProduct: Record<string, number> = {};
-  transactions
-    .filter((t) => t.type === "sale")
-    .forEach((t) => {
-      const baseName = t.item.split(" (")[0];
-      profitByProduct[baseName] = (profitByProduct[baseName] || 0) + t.profit;
-    });
-
-  const topProductEntry = Object.entries(profitByProduct).sort((a, b) => b[1] - a[1])[0] || [
-    "Rice",
-    640,
-  ];
-  const topProductName = topProductEntry[0];
-  const topProductProfit = topProductEntry[1];
-
   const handleSpeakAnalyticsSummary = () => {
     const analyticsMsg: Record<Language, string> = {
       te: `మీ ప్రస్తుత మొత్తం అమ్మకాలు ₹${totalSales}, నికర లాభం ₹${totalNetProfit}. అత్యధిక లాభం తెచ్చిన వస్తువు ${topProductName} — దీనిపై ₹${topProductProfit} లాభం వచ్చింది. అలాగే ఈ సీజన్‌లో ఎరువుల ఖర్చు ₹400 తగ్గింది.`,
@@ -533,9 +546,15 @@ export default function VoiceMunshiApp() {
     };
     setTransactions((prev) => [newEntry, ...prev]);
     const msg: Record<Language, string> = {
-      te: "ఈరోజు 1 వ్యవసాయ కూలీ వేతనం ₹400 ఖాతాలో నమోదు చేయబడింది.",
-      hi: "आज 1 मज़दूर की मज़दूरी ₹400 खाते में दर्ज कर ली गई है।",
-      ta: "இன்று 1 வேலையாள் கூலி ₹400 கணக்கில் பதிவு செய்யப்பட்டுள்ளது.",
+      te: `ఈరోజు 1 వ్యవసాయ కూలీ వేతనం ₹400 ఖాతాలో నమోదు చేయబడింది. మొత్తం కూలీ చెల్లింపు ₹${
+        labourSpend + 400
+      }.`,
+      hi: `आज 1 मज़दूर की मज़दूरी ₹400 खाते में दर्ज कर ली गई है। कुल मज़दूरी भुगतान ₹${
+        labourSpend + 400
+      } है।`,
+      ta: `இன்று 1 வேலையாள் கூலி ₹400 கணக்கில் பதிவு செய்யப்பட்டுள்ளது. மொத்த கூலி ₹${
+        labourSpend + 400
+      }.`,
     };
     setBotReply(msg[lang]);
     speakText(msg[lang], lang);
@@ -768,7 +787,7 @@ export default function VoiceMunshiApp() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id as any)}
+                  onClick={() => setActiveTab(tab.id as DomainTab)}
                   className={`flex flex-col items-center justify-center rounded-xl py-2.5 px-1 border text-[11px] font-bold transition ${
                     isActive
                       ? "border-red-500/70 bg-gradient-to-b from-red-600/20 to-red-950/40 text-white shadow-inner"
@@ -897,7 +916,9 @@ export default function VoiceMunshiApp() {
                 </div>
                 <p className="mt-2 text-2xl font-black tabular-nums text-white">₹{totalSales}</p>
                 <p className="mt-0.5 text-xs text-zinc-400">
-                  {todaySales > 0 ? `Added today: +₹${todaySales}` : `${retailTransactions.length} shop entries`}
+                  {todaySales > 0
+                    ? `Added today: +₹${todaySales}`
+                    : `${retailTransactions.length} shop entries`}
                 </p>
               </div>
 
@@ -1007,10 +1028,9 @@ export default function VoiceMunshiApp() {
             </section>
           )}
 
-          {/* SECTION 4: EDUCATIONAL VIDEO & AUDIO GUIDE PLAYER (Never shows broken YouTube iframe) */}
+          {/* SECTION 4: EDUCATIONAL VIDEO & AUDIO GUIDE PLAYER */}
           {activeTab === "education" && (
             <section className="rounded-2xl border border-red-500/40 bg-zinc-900 p-4 space-y-3.5">
-              {/* Video Topic Switcher */}
               <div className="grid grid-cols-2 gap-2">
                 {EDUCATIONAL_VIDEOS.map((vid) => {
                   const selected = activeVideo.id === vid.id;
@@ -1066,7 +1086,6 @@ export default function VoiceMunshiApp() {
 
               <h2 className="text-base font-bold text-white">{activeVideo.titles[lang]}</h2>
 
-              {/* Interactive Step-by-Step Visual Player */}
               <div className="rounded-xl border border-zinc-800 bg-gradient-to-br from-zinc-950 via-black to-red-950/30 p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="rounded-md bg-red-600/20 border border-red-500/40 px-2 py-0.5 text-[11px] font-bold text-red-300">
@@ -1123,7 +1142,7 @@ export default function VoiceMunshiApp() {
             </section>
           )}
 
-          {/* Pending Credit (Udhaar) & Audio Bills (Shown in All & Shop tabs) */}
+          {/* Pending Credit (Udhaar) & Audio Bills */}
           {(activeTab === "all" || activeTab === "retail") && (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
               <div className="flex items-center justify-between mb-3">
@@ -1165,7 +1184,7 @@ export default function VoiceMunshiApp() {
             </section>
           )}
 
-          {/* Filtered Khata Ledger (Shown in All, Shop, Labour, Farm) */}
+          {/* Filtered Khata Ledger */}
           {activeTab !== "education" && (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
               <div className="flex items-center justify-between mb-2.5">
