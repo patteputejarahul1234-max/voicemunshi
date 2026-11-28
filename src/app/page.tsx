@@ -42,7 +42,7 @@ const SAMPLE_PROMPTS = [
   {
     label: "Process 1: Purchase, Sale & Udhaar Reminder",
     badge: "Shop + Credit",
-    text: "50 kg rice konnanu for 2200 rupees, sold 10 kg today for 520 rupees, and remind me to collect 300 rupees from Ramesh tomorrow",
+    text: "50 kg rice konnanu for 2200 rupees, sold 10 kg today for 520 rupees, and remind me to collect 300 rupees from Rahul tomorrow",
   },
   {
     label: "Process 2: Weekly Profit & Fertilizer Analysis",

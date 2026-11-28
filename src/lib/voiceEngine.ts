@@ -114,14 +114,14 @@ export const INITIAL_TRANSACTIONS: Transaction[] = [
 export const INITIAL_REMINDERS: UdhaarReminder[] = [
   {
     id: "rem-1",
-    person: "Ramesh",
+    person: "Rahul",
     amount: 300,
     dueWhen: "Tomorrow",
     settled: false,
   },
   {
     id: "rem-2",
-    person: "Lakshmi",
+    person: "Akash",
     amount: 450,
     dueWhen: "Friday",
     settled: false,
@@ -200,12 +200,10 @@ export function normalizeMixedLanguage(rawInput: string): string {
   text = text.replace(/(?:kilos?|kgs?|కిలోల?|కిలో|किलो|கிலோ)/gi, "kg");
   text = text.replace(/(?:rupees|rs\.?|రూపాయలు|రూపాయల|रुपये|रुपए|ரூபாய்)/gi, "rupees");
 
-  // Flexible action variations (handles speech-to-text truncations like konna/konnanu, amma/ammanu)
   text = text.replace(/(?:konnanu|konna|kharida|kharid|vanginen|vangi|purchased|buy|bought|కొన్నాను|కొన్నా|కొనుగోలు|खरीदा|खरीदे|வாங்கினேன்)/gi, "bought");
   text = text.replace(/(?:ammanu|amma|ammi|becha|bech|vitren|vittu|sell|sold|అమ్మాను|అమ్మా|అమ్మకం|बेचा|बेचे|விற்றேன்)/gi, "sold");
   text = text.replace(/(?:bakaya|udhaar|udhar|baaki|baki|appu|kadan|credit|owe|owes|pending|బాకీ|అప్పు|उधार|बाकी|பாக்கி|கடன்)/gi, "udhaar");
 
-  // Items
   text = text.replace(/(?:biyyam|chawal|arisi|బియ్యం|चावल|அரிசி)/gi, "rice");
   text = text.replace(/(?:tamata|thakkali|టమోటా|టమాటా|टमाटर|தக்காளி)/gi, "tomato");
   text = text.replace(/(?:ullipaya|pyaz|vengayam|ఉల్లిపాయ|प्याज|வெங்காயம்)/gi, "onion");
@@ -214,7 +212,6 @@ export function normalizeMixedLanguage(rawInput: string): string {
   text = text.replace(/(?:kuragayalu|sabzi|vegetables|కూరగాయలు|सब्जी|सब्जियां|காய்கறிகள்)/gi, "vegetables");
   text = text.replace(/(?:coolie|labour|labor|workers|కూలీ|మనుషులు|मजदूर|வேலையாட்கள்)/gi, "labour");
 
-  // Time & analytics keywords
   text = text.replace(/(?:repu|kal|nalai|రేపు|कल|நாளை)/gi, "tomorrow");
   text = text.replace(/(?:ee roju|eeroju|aaj|indru|ఈరోజు|ఈ రోజు|आज|இன்று)/gi, "today");
   text = text.replace(/(?:labham|munafa|laabam|earnings|income|లాభం|ఆదాయం|मुनाफा|लाभ|லாபம்)/gi, "profit");
@@ -286,7 +283,7 @@ export function parseVoiceCommand(
     const person =
       rawName && !["tomorrow", "today", "rupees", "udhaar", "howmuch"].includes(rawName.toLowerCase())
         ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
-        : "Ramesh";
+        : "Rahul";
     actions.push("set_reminder");
     json.reminder = {
       person,
@@ -295,8 +292,8 @@ export function parseVoiceCommand(
     };
   } else if (
     normalized.includes("udhaar") ||
-    normalized.includes("ramesh") ||
-    normalized.includes("lakshmi") ||
+    normalized.includes("rahul") ||
+    normalized.includes("akash") ||
     normalized.includes("customer")
   ) {
     actions.push("query_analytics");
@@ -304,14 +301,14 @@ export function parseVoiceCommand(
     return {
       json,
       reply: {
-        te: "మీకు రావాల్సిన బాకీ వివరాలు: రమేష్ నుండి ₹300 (రేపు) మరియు లక్ష్మి నుండి ₹450 (శుక్రవారం) రావాలి — మొత్తం ₹750 బాకీ ఉంది.",
-        hi: "आपका कुल बकाया ₹750 है: रमेश से ₹300 (कल) और लक्ष्मी से ₹450 (शुक्रवार) लेने हैं।",
-        ta: "உங்களுக்கு வரவேண்டிய மொத்த பாக்கி ₹750: ரமேஷிடம் ₹300 (நாளை) மற்றும் லட்சுமியிடம் ₹450 (வெள்ளிக்கிழமை) வரவேண்டியுள்ளது.",
+        te: "మీకు రావాల్సిన బాకీ వివరాలు: రాహుల్ నుండి ₹300 (రేపు) మరియు ఆకాష్ నుండి ₹450 (శుక్రవారం) రావాలి — మొత్తం ₹750 బాకీ ఉంది.",
+        hi: "आपका कुल बकाया ₹750 है: राहुल से ₹300 (कल) और आकाश से ₹450 (शुक्रवार) लेने हैं।",
+        ta: "உங்களுக்கு வரவேண்டிய மொத்த பாக்கி ₹750: ராகுலிடம் ₹300 (நாளை) மற்றும் ஆகாஷிடம் ₹450 (வெள்ளிக்கிழமை) வரவேண்டியுள்ளது.",
       },
     };
   }
 
-  // 4. Educational Video Query Detection (checked before generic analytics so crop/storage questions always open video)
+  // 4. Educational Video Query Detection
   if (
     normalized.includes("curl") ||
     normalized.includes("twisted") ||
@@ -360,7 +357,7 @@ export function parseVoiceCommand(
     }
 
     const profitVal = json.sale?.profit ?? 80;
-    const remPerson = json.reminder?.person ?? "Ramesh";
+    const remPerson = json.reminder?.person ?? "Rahul";
     const remAmt = json.reminder?.amount ?? 300;
 
     return {
@@ -373,7 +370,7 @@ export function parseVoiceCommand(
     };
   }
 
-  // 6. Specific Analytics / Profit / Fertilizer / Expense / Labour / Rate Questions
+  // 6. Specific Analytics / Profit / Fertilizer / Expense / Labour Questions
   if (normalized.includes("fertilizer") || normalized.includes("season")) {
     actions.push("query_analytics");
     json.analyticsQuery = "fertilizer_compare";
@@ -437,9 +434,9 @@ export function parseVoiceCommand(
   return {
     json,
     reply: {
-      te: `మీ ఖాతా సారాంశం: ఈరోజు అమ్మకం ₹520, బియ్యం ధర కిలో ₹${activeUnitCost}, మరియు రమేష్, లక్ష్మి నుండి మొత్తం ₹750 బాకీ రావాలి. మీరు ఏదైనా కొనుగోలు, అమ్మకం లేదా పంట ప్రశ్న అడగవచ్చు.`,
-      hi: `आपके खाते का सारांश: आज की बिक्री ₹520, चावल का भाव ₹${activeUnitCost} प्रति किलो, और रमेश व लक्ष्मी से कुल ₹750 बकाया लेना है। आप कोई भी खरीद, बिक्री या खेती का सवाल पूछ सकते हैं।`,
-      ta: `உங்கள் கணக்கு சுருக்கம்: இன்றைய விற்பனை ₹520, அரிசி விலை கிலோ ₹${activeUnitCost}, மற்றும் ரமேஷ், லட்சுமியிடம் மொத்தம் ₹750 பாக்கி வரவேண்டியுள்ளது. நீங்கள் வாங்கியது, விற்றது அல்லது பயிர் கேள்விகளைக் கேட்கலாம்.`,
+      te: `మీ ఖాతా సారాంశం: ఈరోజు అమ్మకం ₹520, బియ్యం ధర కిలో ₹${activeUnitCost}, మరియు రాహుల్, ఆకాష్ నుండి మొత్తం ₹750 బాకీ రావాలి. మీరు ఏదైనా కొనుగోలు, అమ్మకం లేదా పంట ప్రశ్న అడగవచ్చు.`,
+      hi: `आपके खाते का सारांश: आज की बिक्री ₹520, चावल का भाव ₹${activeUnitCost} प्रति किलो, और राहुल व आकाश से कुल ₹750 बकाया लेना है। आप कोई भी खरीद, बिक्री या खेती का सवाल पूछ सकते हैं।`,
+      ta: `உங்கள் கணக்கு சுருக்கம்: இன்றைய விற்பனை ₹520, அரிசி விலை கிலோ ₹${activeUnitCost}, மற்றும் ராகுல், ஆகாஷிடம் மொத்தம் ₹750 பாக்கி வரவேண்டியுள்ளது. நீங்கள் வாங்கியது, விற்றது அல்லது பயிர் கேள்விகளைக் கேட்கலாம்.`,
     },
   };
 }
