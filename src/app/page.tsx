@@ -78,6 +78,8 @@ export default function VoiceMunshiApp() {
   const [lang, setLang] = useState<Language>("te");
   const [activeTab, setActiveTab] = useState<"all" | "retail" | "labour" | "farming" | "education">("all");
   const [isListening, setIsListening] = useState(false);
+  const [liveInterimText, setLiveInterimText] = useState("");
+  const [micStatusError, setMicStatusError] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [botReply, setBotReply] = useState(GREETINGS.te);
@@ -109,6 +111,7 @@ export default function VoiceMunshiApp() {
   const [billToast, setBillToast] = useState<string | null>(null);
 
   const recognitionRef = useRef<any>(null);
+  const finalTranscriptRef = useRef<string>("");
   const hasHydratedRef = useRef(false);
 
   // Hydrate offline data from localStorage on mount
@@ -204,6 +207,8 @@ export default function VoiceMunshiApp() {
     setReminders(INITIAL_REMINDERS);
     setUnitCosts({ Rice: 44, Tomato: 24 });
     setTranscript("");
+    setLiveInterimText("");
+    setMicStatusError(null);
     setNoiseAlert(false);
     setSpeakerBlockedAlert(false);
     setPendingConfirmation(null);
@@ -226,7 +231,7 @@ export default function VoiceMunshiApp() {
     speakText(welcome, newLang);
   };
 
-  // Normalize local units (quintal -> 100 kg, dozen -> 12 pcs) before NLP parsing
+  // Normalize local units (quintal -> 100 kg, dozen -> 12 units) before NLP parsing
   const normalizeLocalUnits = (rawText: string): { normalized: string; unitNote?: string } => {
     let normalized = rawText;
     let unitNote: string | undefined;
@@ -315,6 +320,7 @@ export default function VoiceMunshiApp() {
     setTranscript(spokenText);
     setConfidence(simulatedConfidence);
     setPendingConfirmation(null);
+    setMicStatusError(null);
 
     // 1. Personal Voice-Profile Security Check (Owner Voice-Lock)
     if (!isOwnerVerified) {
@@ -458,11 +464,20 @@ export default function VoiceMunshiApp() {
 
   const toggleMicrophone = () => {
     if (typeof window === "undefined") return;
+
+    // Release audio focus from TTS before opening the microphone
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+    }
+
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      processCommand(SAMPLE_PROMPTS[0].text, 95);
+      setMicStatusError(
+        "Live speech recognition is not supported in this browser. Please open in Google Chrome or tap any voice scenario below."
+      );
       return;
     }
 
@@ -472,31 +487,90 @@ export default function VoiceMunshiApp() {
       return;
     }
 
-    const recognition = new SpeechRecognition();
-    recognition.lang = LANGUAGE_LABELS[lang].ttsCode;
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
+    setMicStatusError(null);
+    setLiveInterimText("");
+    finalTranscriptRef.current = "";
 
-    recognition.onstart = () => setIsListening(true);
-    recognition.onend = () => setIsListening(false);
-    recognition.onerror = () => {
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.lang = LANGUAGE_LABELS[lang].ttsCode;
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        setIsListening(true);
+        setMicStatusError(null);
+      };
+
+      recognition.onresult = (event: any) => {
+        let interim = "";
+        let finalText = "";
+        let bestConf = 92;
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          if (res.isFinal) {
+            finalText += res[0].transcript;
+            if (res[0].confidence && res[0].confidence > 0) {
+              bestConf = Math.round(res[0].confidence * 100);
+            }
+          } else {
+            interim += res[0].transcript;
+          }
+        }
+
+        if (interim) {
+          setLiveInterimText(interim);
+        }
+
+        if (finalText.trim()) {
+          finalTranscriptRef.current = finalText.trim();
+          setLiveInterimText("");
+          processCommand(finalText.trim(), bestConf);
+        }
+      };
+
+      recognition.onerror = (event: any) => {
+        setIsListening(false);
+        const errCode = event?.error || "unknown";
+        if (errCode === "not-allowed" || errCode === "service-not-allowed") {
+          setMicStatusError(
+            "Microphone permission blocked. Tap the lock/site-settings icon in Chrome's address bar and Allow Microphone."
+          );
+        } else if (errCode === "no-speech") {
+          setMicStatusError(
+            "No speech detected. Tap the red mic button and speak immediately close to your phone."
+          );
+        } else if (errCode === "network") {
+          setMicStatusError(
+            "Chrome speech service needs an active internet connection. Check mobile data/Wi-Fi or use the Evaluator Scenarios below."
+          );
+        } else if (errCode !== "aborted") {
+          setMicStatusError(
+            `Mic status (${errCode}). Tap Speak again or test with the Evaluator Scenarios below.`
+          );
+        }
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+        setLiveInterimText("");
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch {
       setIsListening(false);
-      processCommand(SAMPLE_PROMPTS[0].text, 94);
-    };
-    recognition.onresult = (event: any) => {
-      const result = event.results[0][0];
-      const spoken = result.transcript;
-      const conf = result.confidence ? Math.round(result.confidence * 100) : 93;
-      processCommand(spoken, conf);
-    };
-
-    recognitionRef.current = recognition;
-    recognition.start();
+      setMicStatusError(
+        "Could not start microphone. Ensure you are on HTTPS (voicemunshi.vercel.app) and allow mic access."
+      );
+    }
   };
 
   const handleSpeakDebtBill = (rem: UdhaarReminder) => {
     const billMessage: Record<Language, string> = {
-      te: `${rem.person} గారికి నమస్కారం. మీ బాకీ ${rem.amount} రూపాయలు ${rem.dueWhen} చెల్లించవలసి ఉంది. అలాగే గత వారం బియ్యం అమ్మకాలపై ₹640 లాభం మరియు ఎరువుల ఖర్చు ₹400 తగ్గింది.`,
+      te: `${rem.person} గారికి నమస్కారం. మీ బాకీ ${rem.amount} రూపాయలు ${rem.dueWhen} చెల్లించవలసి ఉంది.`,
       hi: `नमस्ते ${rem.person} जी, आपका ${rem.amount} रुपये का उधार ${rem.dueWhen} चुकाना बाकी है।`,
       ta: `வணக்கம் ${rem.person}, உங்கள் ${rem.amount} ரூபாய் பாக்கியை ${rem.dueWhen} செலுத்தவும்.`,
     };
@@ -509,6 +583,13 @@ export default function VoiceMunshiApp() {
     return () => {
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
+      }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // Ignore cleanup stop error
+        }
       }
     };
   }, []);
@@ -649,7 +730,11 @@ export default function VoiceMunshiApp() {
                   }`}
                 />
                 <span className="text-xs font-bold tracking-wide text-zinc-300">
-                  {speakerBlockedAlert ? "Speaker Verification Guard" : "Voice Munshi Engine"}
+                  {isListening
+                    ? "Listening Now — Speak Clearly..."
+                    : speakerBlockedAlert
+                    ? "Speaker Verification Guard"
+                    : "Voice Munshi Engine"}
                 </span>
               </div>
 
@@ -677,7 +762,24 @@ export default function VoiceMunshiApp() {
               </div>
             </div>
 
-            {transcript && (
+            {/* Live Interim Speech Stream While User Is Speaking */}
+            {isListening && (
+              <div className="mb-2.5 rounded-xl border border-red-500/50 bg-red-950/30 px-3 py-2 text-xs font-medium text-red-200">
+                {liveInterimText
+                  ? `Hearing: “${liveInterimText}...”`
+                  : `Mic active (${LANGUAGE_LABELS[lang].name}) — say your purchase, sale, or question...`}
+              </div>
+            )}
+
+            {/* Clear Mic Permission / Network Guidance Banner */}
+            {micStatusError && (
+              <div className="mb-2.5 flex items-start gap-2 rounded-xl border border-amber-500/50 bg-amber-950/40 p-2.5 text-xs text-amber-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                <p>{micStatusError}</p>
+              </div>
+            )}
+
+            {transcript && !isListening && (
               <div className="mb-2.5 rounded-xl border border-zinc-800/80 bg-black/50 px-3 py-2 text-xs text-zinc-400">
                 “{transcript}”
               </div>
@@ -697,7 +799,7 @@ export default function VoiceMunshiApp() {
               <p className="text-[15px] font-semibold leading-relaxed text-white">{botReply}</p>
             )}
 
-            {/* Prominent Single-Touch Green 'Yes' & Red 'No' Confirmation Buttons for Uncertain Stock */}
+            {/* Prominent Single-Touch Green 'Yes' & Red 'No' Confirmation Buttons */}
             {pendingConfirmation && (
               <div className="mt-3.5 grid grid-cols-2 gap-2.5 pt-3 border-t border-zinc-800">
                 <button
@@ -919,7 +1021,7 @@ export default function VoiceMunshiApp() {
               <h3 className="text-sm font-bold text-white">Evaluator Voice Scenarios</h3>
             </div>
 
-            {/* 3 Edge-Case Guard Buttons: Noise <70%, Uncertain 15 vs 50kg, Onlooker Voice Block */}
+            {/* 3 Edge-Case Guard Buttons */}
             <div className="mb-3 grid grid-cols-3 gap-1.5">
               <button
                 onClick={() => processCommand("50 kg rice konnanu for 2200 rupees", 58)}
