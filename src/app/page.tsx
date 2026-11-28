@@ -24,6 +24,11 @@ import {
   Wifi,
   WifiOff,
   Send,
+  Play,
+  Pause,
+  Users,
+  Leaf,
+  ExternalLink,
 } from "lucide-react";
 import {
   Language,
@@ -66,13 +71,65 @@ const SAMPLE_PROMPTS = [
   },
 ];
 
+const VIDEO_VISUAL_STEPS: Record<
+  string,
+  {
+    badge: string;
+    steps: Record<Language, string[]>;
+    youtubeSearchUrl: string;
+  }
+> = {
+  "vid-tomato": {
+    badge: "Crop Protection · Tomato Leaf Curl",
+    steps: {
+      te: [
+        "దశ 1: ఆకుల అడుగున తెల్లదోమ (Whitefly) ఉన్నాయో పరిశీలించి, సోకిన ముడత ఆకులను తీసివేయండి.",
+        "దశ 2: లీటరు నీటికి 5ml వేప నూనె (Neem Oil) కలిపి సాయంత్రం వేళ పిచికారీ చేయండి.",
+        "దశ 3: మొక్క బలం కోసం పొటాషియం ఎరువు వేసి, పసుపు జిగురు అట్టలు (Yellow Sticky Traps) అమర్చండి.",
+      ],
+      hi: [
+        "चरण 1: पत्तियों के नीचे सफेद मक्खी (Whitefly) की जांच करें और मुड़ी हुई संक्रमित पत्तियों को हटा दें।",
+        "चरण 2: 1 लीटर पानी में 5ml नीम का तेल मिलाकर शाम के समय छिड़काव करें।",
+        "चरण 3: पौधे की मजबूती के लिए पोटाश खाद डालें और खेत में पीले चिपचिपे ट्रैप लगाएं।",
+      ],
+      ta: [
+        "படி 1: இலைகளின் அடியில் வெள்ளை ஈக்கள் உள்ளதா எனப் பார்த்து, சுருண்ட இலைகளை அகற்றவும்.",
+        "படி 2: 1 லிட்டர் தண்ணீரில் 5ml வேப்ப எண்ணெய் கலந்து மாலை நேரத்தில் தெளிக்கவும்.",
+        "படி 3: பயிர் வலிமைக்கு பொட்டாஷ் உரம் இட்டு, மஞ்சள் ஒட்டும் பொறிகளை வைக்கவும்.",
+      ],
+    },
+    youtubeSearchUrl: "https://www.youtube.com/results?search_query=tomato+leaf+curl+virus+treatment+telugu+hindi",
+  },
+  "vid-storage": {
+    badge: "Post-Harvest · Zero-Spoilage Storage",
+    steps: {
+      te: [
+        "దశ 1: కోసిన కూరగాయలను తడి లేకుండా నీడలో ఆరబెట్టి, దెబ్బతిన్న వాటిని వేరు చేయండి.",
+        "దశ 2: ప్లాస్టిక్ సంచులకు బదులుగా గాలి ఆడే వెదురు బుట్టలు లేదా చిల్లుల క్రేట్లలో ఉంచండి.",
+        "దశ 3: ఆకుకూరలు తాజాగా ఉండటానికి తడి గోనె సంచితో కప్పి చల్లని ప్రదేశంలో నిల్వ చేయండి.",
+      ],
+      hi: [
+        "चरण 1: कटी हुई सब्जियों को छाया में सुखाकर नमी हटाएं और खराब सब्जियों को अलग करें।",
+        "चरण 2: प्लास्टिक की जगह हवादार बांस की टोकरियों या जालीदार क्रेट में रखें।",
+        "चरण 3: हरी सब्जियों को ताज़ा रखने के लिए गीले जूट के बोरे से ढककर ठंडी जगह रखें।",
+      ],
+      ta: [
+        "படி 1: அறுவடை செய்த காய்கறிகளை நிழலில் உலர்த்தி, சேதமடைந்தவற்றை தனியாக பிரிக்கவும்.",
+        "படி 2: பிளாஸ்டிக் பைகளுக்கு பதிலாக காற்றோட்டமான கூடைகளில் சேமிக்கவும்.",
+        "படி 3: கீரைகளை ஈரமான சணல் பையால் மூடி குளிர்ந்த நிழலில் வைக்கவும்.",
+      ],
+    },
+    youtubeSearchUrl: "https://www.youtube.com/results?search_query=how+to+store+vegetables+fresh+longer+farmers",
+  },
+};
+
 interface PendingConfirmation {
   spokenText: string;
   resolvedCommand: string;
   question: Record<Language, string>;
 }
 
-const STORAGE_KEY = "voicemunshi_khata_v3";
+const STORAGE_KEY = "voicemunshi_khata_v4";
 
 export default function VoiceMunshiApp() {
   const [lang, setLang] = useState<Language>("te");
@@ -94,13 +151,13 @@ export default function VoiceMunshiApp() {
   const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
   const [reminders, setReminders] = useState<UdhaarReminder[]>(INITIAL_REMINDERS);
   const [unitCosts, setUnitCosts] = useState<Record<string, number>>({ Rice: 44, Tomato: 24 });
-  const [activeVideo, setActiveVideo] = useState<EducationalVideo | null>(null);
+  const [activeVideo, setActiveVideo] = useState<EducationalVideo>(EDUCATIONAL_VIDEOS[0]);
+  const [activeVideoStep, setActiveVideoStep] = useState<number>(0);
   const [billToast, setBillToast] = useState<string | null>(null);
 
   const recognitionRef = useRef<any>(null);
   const hasHydratedRef = useRef(false);
 
-  // Track real network status instead of showing static "Offline Saved"
   useEffect(() => {
     if (typeof window === "undefined") return;
     setIsOnline(navigator.onLine);
@@ -114,7 +171,6 @@ export default function VoiceMunshiApp() {
     };
   }, []);
 
-  // Hydrate saved khata state from localStorage
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
@@ -142,7 +198,6 @@ export default function VoiceMunshiApp() {
     }
   }, []);
 
-  // Persist khata state automatically
   useEffect(() => {
     if (!hasHydratedRef.current || typeof window === "undefined") return;
     try {
@@ -344,11 +399,14 @@ export default function VoiceMunshiApp() {
 
     if (json.purchase) {
       const { item, quantityKg, amount, unitCost } = json.purchase;
-      setUnitCosts((prev) => ({ ...prev, [item]: unitCost }));
+      const isFarmItem = item.toLowerCase() === "fertilizer";
+      if (!isFarmItem) {
+        setUnitCosts((prev) => ({ ...prev, [item]: unitCost }));
+      }
       newTxs.push({
         id: `tx-${Date.now()}-p`,
-        type: "purchase",
-        category: "retail",
+        type: isFarmItem ? "expense" : "purchase",
+        category: isFarmItem ? "farming" : "retail",
         item: `${item} (${quantityKg} kg)`,
         quantityKg,
         amount,
@@ -375,7 +433,7 @@ export default function VoiceMunshiApp() {
 
     if (newTxs.length > 0) {
       setTransactions((prev) => [...newTxs, ...prev]);
-      setActiveTab("retail");
+      setActiveTab(newTxs[0].category);
     }
 
     if (json.reminder) {
@@ -403,6 +461,7 @@ export default function VoiceMunshiApp() {
           v.topicKeywords.some((kw) => json.videoQuery!.includes(kw))
         ) || EDUCATIONAL_VIDEOS[0];
       setActiveVideo(matched);
+      setActiveVideoStep(0);
       setActiveTab("education");
     }
 
@@ -411,7 +470,11 @@ export default function VoiceMunshiApp() {
     speakText(chosenReply, lang);
   };
 
-  // Dynamic live calculations from actual ledger transactions
+  // Dynamic live calculations
+  const retailTransactions = transactions.filter((t) => t.category === "retail");
+  const labourTransactions = transactions.filter((t) => t.category === "labour");
+  const farmingTransactions = transactions.filter((t) => t.category === "farming");
+
   const totalSales = transactions
     .filter((t) => t.type === "sale")
     .reduce((acc, t) => acc + t.amount, 0);
@@ -428,7 +491,9 @@ export default function VoiceMunshiApp() {
     .filter((t) => t.type === "sale")
     .reduce((acc, t) => acc + t.profit, 0);
 
-  // Dynamically compute top profitable product from current sales
+  const labourSpend = labourTransactions.reduce((acc, t) => acc + t.amount, 0);
+  const farmingSpend = farmingTransactions.reduce((acc, t) => acc + t.amount, 0);
+
   const profitByProduct: Record<string, number> = {};
   transactions
     .filter((t) => t.type === "sale")
@@ -452,6 +517,28 @@ export default function VoiceMunshiApp() {
     };
     setBotReply(analyticsMsg[lang]);
     speakText(analyticsMsg[lang], lang);
+  };
+
+  const handleLogQuickLabour = () => {
+    const newEntry: Transaction = {
+      id: `tx-lab-${Date.now()}`,
+      type: "expense",
+      category: "labour",
+      item: "Daily Field Worker (1 Worker)",
+      quantityKg: 0,
+      amount: 400,
+      unitCost: 0,
+      profit: 0,
+      dateLabel: "Today",
+    };
+    setTransactions((prev) => [newEntry, ...prev]);
+    const msg: Record<Language, string> = {
+      te: "ఈరోజు 1 వ్యవసాయ కూలీ వేతనం ₹400 ఖాతాలో నమోదు చేయబడింది.",
+      hi: "आज 1 मज़दूर की मज़दूरी ₹400 खाते में दर्ज कर ली गई है।",
+      ta: "இன்று 1 வேலையாள் கூலி ₹400 கணக்கில் பதிவு செய்யப்பட்டுள்ளது.",
+    };
+    setBotReply(msg[lang]);
+    speakText(msg[lang], lang);
   };
 
   const toggleMicrophone = () => {
@@ -592,11 +679,12 @@ export default function VoiceMunshiApp() {
       : transactions.filter((t) => t.category === activeTab);
 
   const nextReminder = reminders[0];
+  const currentVideoGuide = VIDEO_VISUAL_STEPS[activeVideo.id] || VIDEO_VISUAL_STEPS["vid-tomato"];
 
   return (
     <div className="min-h-screen bg-[#050506] text-zinc-100 selection:bg-red-600 selection:text-white">
       <div className="mx-auto flex min-h-screen max-w-md flex-col bg-[#09090B] pb-44 sm:border-x sm:border-zinc-800/80 sm:shadow-[0_0_80px_rgba(220,38,38,0.12)]">
-        {/* Clean Executive Header (JSON removed, real Online/Offline status) */}
+        {/* Clean Executive Header */}
         <header className="sticky top-0 z-20 border-b border-zinc-800/90 bg-[#09090B]/95 px-4 py-3.5 backdrop-blur-md">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -680,12 +768,7 @@ export default function VoiceMunshiApp() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => {
-                    setActiveTab(tab.id as any);
-                    if (tab.id === "education" && !activeVideo) {
-                      setActiveVideo(EDUCATIONAL_VIDEOS[0]);
-                    }
-                  }}
+                  onClick={() => setActiveTab(tab.id as any)}
                   className={`flex flex-col items-center justify-center rounded-xl py-2.5 px-1 border text-[11px] font-bold transition ${
                     isActive
                       ? "border-red-500/70 bg-gradient-to-b from-red-600/20 to-red-950/40 text-white shadow-inner"
@@ -800,176 +883,335 @@ export default function VoiceMunshiApp() {
             )}
           </section>
 
-          {/* Dynamic Financial Metrics Grid (Updates live from ledger) */}
-          <section className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-400">Total Sales</span>
-                <span className="rounded-md bg-emerald-500/10 p-1 text-emerald-400">
-                  <ArrowUpRight className="h-4 w-4" />
-                </span>
+          {/* SECTION 1: ALL & SHOP METRICS */}
+          {(activeTab === "all" || activeTab === "retail") && (
+            <section className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-400">
+                    {activeTab === "retail" ? "Shop Sales" : "Total Sales"}
+                  </span>
+                  <span className="rounded-md bg-emerald-500/10 p-1 text-emerald-400">
+                    <ArrowUpRight className="h-4 w-4" />
+                  </span>
+                </div>
+                <p className="mt-2 text-2xl font-black tabular-nums text-white">₹{totalSales}</p>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  {todaySales > 0 ? `Added today: +₹${todaySales}` : `${retailTransactions.length} shop entries`}
+                </p>
               </div>
-              <p className="mt-2 text-2xl font-black tabular-nums text-white">₹{totalSales}</p>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                {todaySales > 0 ? `Added today: +₹${todaySales}` : "Across all sales"}
-              </p>
-            </div>
 
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-400">Expenditure</span>
-                <span className="rounded-md bg-red-500/15 p-1 text-red-400">
-                  <ArrowDownRight className="h-4 w-4" />
-                </span>
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-400">Expenditure</span>
+                  <span className="rounded-md bg-red-500/15 p-1 text-red-400">
+                    <ArrowDownRight className="h-4 w-4" />
+                  </span>
+                </div>
+                <p className="mt-2 text-2xl font-black tabular-nums text-white">
+                  ₹{totalExpenditure}
+                </p>
+                <p className="mt-0.5 text-xs text-zinc-400">Rice rate: ₹{unitCosts.Rice || 44}/kg</p>
               </div>
-              <p className="mt-2 text-2xl font-black tabular-nums text-white">₹{totalExpenditure}</p>
-              <p className="mt-0.5 text-xs text-zinc-400">Rice rate: ₹{unitCosts.Rice || 44}/kg</p>
-            </div>
 
-            {/* Dynamic Net Profit & Top Product Analysis Button */}
-            <button
-              onClick={handleSpeakAnalyticsSummary}
-              className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5 text-left transition hover:border-emerald-500/50"
-              title="Tap to hear live profit & fertilizer analysis"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-400">Net Profit</span>
-                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-400">
-                  <TrendingUp className="h-3.5 w-3.5" /> Listen
-                </span>
+              <button
+                onClick={handleSpeakAnalyticsSummary}
+                className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5 text-left transition hover:border-emerald-500/50"
+                title="Tap to hear live profit & fertilizer analysis"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-400">Net Profit</span>
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-400">
+                    <TrendingUp className="h-3.5 w-3.5" /> Listen
+                  </span>
+                </div>
+                <p className="mt-2 text-2xl font-black tabular-nums text-emerald-400">
+                  +₹{totalNetProfit}
+                </p>
+                <p className="mt-0.5 text-xs text-zinc-300 truncate">
+                  Top: {topProductName} (+₹{topProductProfit})
+                </p>
+              </button>
+
+              <div className="rounded-2xl border border-red-900/60 bg-gradient-to-br from-red-950/40 to-zinc-900 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-red-400">Udhaar Alert</span>
+                  <Bell className="h-4 w-4 text-red-500" />
+                </div>
+                <p className="mt-2 text-xs font-bold text-white leading-snug">
+                  {nextReminder
+                    ? `Collect ₹${nextReminder.amount} from ${nextReminder.person} (${nextReminder.dueWhen})`
+                    : "No pending udhaar"}
+                </p>
               </div>
-              <p className="mt-2 text-2xl font-black tabular-nums text-emerald-400">
-                +₹{totalNetProfit}
-              </p>
-              <p className="mt-0.5 text-xs text-zinc-300 truncate">
-                Top: {topProductName} (+₹{topProductProfit})
-              </p>
-            </button>
+            </section>
+          )}
 
-            <div className="rounded-2xl border border-red-900/60 bg-gradient-to-br from-red-950/40 to-zinc-900 p-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-red-400">Udhaar Alert</span>
-                <Bell className="h-4 w-4 text-red-500" />
-              </div>
-              <p className="mt-2 text-xs font-bold text-white leading-snug">
-                {nextReminder
-                  ? `Collect ₹${nextReminder.amount} from ${nextReminder.person} (${nextReminder.dueWhen})`
-                  : "No pending udhaar"}
-              </p>
-            </div>
-          </section>
-
-          {/* Educational Video Player */}
-          {activeTab === "education" && activeVideo && (
+          {/* SECTION 2: LABOUR TAB VIEW */}
+          {activeTab === "labour" && (
             <section className="rounded-2xl border border-red-500/40 bg-zinc-900 p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-red-400">
-                  Krishi &amp; Vyapar Guide · {activeVideo.duration}
-                </span>
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-red-500" />
+                  <h2 className="text-sm font-bold text-white">Daily Wage &amp; Labour Tracker</h2>
+                </div>
                 <button
-                  onClick={() => speakText(activeVideo.summaries[lang], lang)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500"
+                  onClick={handleLogQuickLabour}
+                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500 transition"
                 >
-                  <Volume2 className="h-3.5 w-3.5" /> Listen Summary
+                  + Add 1 Worker (₹400)
                 </button>
               </div>
-              <h2 className="text-base font-bold text-white">{activeVideo.titles[lang]}</h2>
-              <div className="aspect-video w-full overflow-hidden rounded-xl border border-zinc-800 bg-black">
-                <iframe
-                  className="h-full w-full"
-                  src={`https://www.youtube.com/embed/${activeVideo.youtubeEmbedId}`}
-                  title={activeVideo.titles.te}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                />
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3">
+                  <p className="text-xs text-zinc-400">Total Labour Paid</p>
+                  <p className="mt-1 text-xl font-black text-white tabular-nums">₹{labourSpend}</p>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3">
+                  <p className="text-xs text-zinc-400">Standard Daily Wage</p>
+                  <p className="mt-1 text-xl font-black text-emerald-400 tabular-nums">₹400 / day</p>
+                </div>
               </div>
-              <p className="rounded-xl border border-zinc-800 bg-black/50 p-3 text-sm text-zinc-200 leading-relaxed">
+            </section>
+          )}
+
+          {/* SECTION 3: FARM TAB VIEW */}
+          {activeTab === "farming" && (
+            <section className="rounded-2xl border border-emerald-500/40 bg-zinc-900 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Leaf className="h-4 w-4 text-emerald-400" />
+                  <h2 className="text-sm font-bold text-white">Farm &amp; Fertilizer Analytics</h2>
+                </div>
+                <button
+                  onClick={() => setActiveTab("education")}
+                  className="rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-1 text-xs font-bold text-emerald-300 hover:bg-emerald-900/60"
+                >
+                  Crop Help Guide →
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3">
+                  <p className="text-xs text-zinc-400">Season Fertilizer Spend</p>
+                  <p className="mt-1 text-xl font-black text-white tabular-nums">₹{farmingSpend}</p>
+                  <p className="mt-0.5 text-[11px] text-emerald-400">₹400 less vs last season</p>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3">
+                  <p className="text-xs text-zinc-400">Active Crops</p>
+                  <p className="mt-1 text-base font-bold text-white">Tomato &amp; Paddy</p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">Neem spray schedule active</p>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* SECTION 4: EDUCATIONAL VIDEO & AUDIO GUIDE PLAYER (Never shows broken YouTube iframe) */}
+          {activeTab === "education" && (
+            <section className="rounded-2xl border border-red-500/40 bg-zinc-900 p-4 space-y-3.5">
+              {/* Video Topic Switcher */}
+              <div className="grid grid-cols-2 gap-2">
+                {EDUCATIONAL_VIDEOS.map((vid) => {
+                  const selected = activeVideo.id === vid.id;
+                  return (
+                    <button
+                      key={vid.id}
+                      onClick={() => {
+                        setActiveVideo(vid);
+                        setActiveVideoStep(0);
+                      }}
+                      className={`rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
+                        selected
+                          ? "border-red-500 bg-red-600/20 text-white"
+                          : "border-zinc-800 bg-black/50 text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      <p className="truncate">{vid.titles[lang]}</p>
+                      <span className="text-[10px] text-red-400">{vid.duration} · Guide</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-red-400">
+                  {currentVideoGuide.badge} · {activeVideo.duration}
+                </span>
+                <button
+                  onClick={() => {
+                    if (isSpeaking && typeof window !== "undefined") {
+                      window.speechSynthesis.cancel();
+                      setIsSpeaking(false);
+                    } else {
+                      speakText(
+                        `${activeVideo.titles[lang]}. ${currentVideoGuide.steps[lang].join(" ")}`,
+                        lang
+                      );
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500"
+                >
+                  {isSpeaking ? (
+                    <>
+                      <Pause className="h-3.5 w-3.5" /> Stop Audio
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5" /> Play Full Guide
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <h2 className="text-base font-bold text-white">{activeVideo.titles[lang]}</h2>
+
+              {/* Interactive Step-by-Step Visual Player */}
+              <div className="rounded-xl border border-zinc-800 bg-gradient-to-br from-zinc-950 via-black to-red-950/30 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="rounded-md bg-red-600/20 border border-red-500/40 px-2 py-0.5 text-[11px] font-bold text-red-300">
+                    Step {activeVideoStep + 1} of {currentVideoGuide.steps[lang].length}
+                  </span>
+                  <div className="flex gap-1">
+                    {currentVideoGuide.steps[lang].map((_, idx) => (
+                      <button
+                        key={idx}
+                        onClick={() => {
+                          setActiveVideoStep(idx);
+                          speakText(currentVideoGuide.steps[lang][idx], lang);
+                        }}
+                        className={`h-2 w-6 rounded-full transition ${
+                          activeVideoStep === idx ? "bg-red-500" : "bg-zinc-700"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <p className="min-h-[64px] text-sm font-semibold leading-relaxed text-white">
+                  {currentVideoGuide.steps[lang][activeVideoStep]}
+                </p>
+
+                <div className="flex items-center justify-between pt-2 border-t border-zinc-800/80">
+                  <button
+                    onClick={() => {
+                      const nextIdx =
+                        (activeVideoStep + 1) % currentVideoGuide.steps[lang].length;
+                      setActiveVideoStep(nextIdx);
+                      speakText(currentVideoGuide.steps[lang][nextIdx], lang);
+                    }}
+                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-red-500"
+                  >
+                    Next Step →
+                  </button>
+
+                  <a
+                    href={currentVideoGuide.youtubeSearchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-red-400 hover:text-red-300"
+                  >
+                    Watch on YouTube <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              </div>
+
+              <p className="rounded-xl border border-zinc-800 bg-black/50 p-3 text-xs text-zinc-300 leading-relaxed">
+                <strong className="text-white">2-Line Quick Summary: </strong>
                 {activeVideo.summaries[lang]}
               </p>
             </section>
           )}
 
-          {/* Pending Credit (Udhaar) & Audio Bills */}
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-white">Pending Credit (Udhaar)</h3>
-              <span className="rounded-full bg-red-600/15 border border-red-500/30 px-2 py-0.5 text-[11px] font-bold text-red-400">
-                {reminders.length} active
-              </span>
-            </div>
-
-            {billToast && (
-              <div className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-3 py-2 text-xs font-semibold text-emerald-300">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                {billToast}
+          {/* Pending Credit (Udhaar) & Audio Bills (Shown in All & Shop tabs) */}
+          {(activeTab === "all" || activeTab === "retail") && (
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-bold text-white">Pending Credit (Udhaar)</h3>
+                <span className="rounded-full bg-red-600/15 border border-red-500/30 px-2 py-0.5 text-[11px] font-bold text-red-400">
+                  {reminders.length} active
+                </span>
               </div>
-            )}
 
-            <div className="divide-y divide-zinc-800/80">
-              {reminders.map((rem) => (
-                <div
-                  key={rem.id}
-                  className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0"
-                >
-                  <div>
-                    <p className="text-sm font-bold text-white">
-                      {rem.person} · <span className="text-red-400 tabular-nums">₹{rem.amount}</span>
-                    </p>
-                    <p className="text-xs text-zinc-400">Due {rem.dueWhen}</p>
-                  </div>
-                  <button
-                    onClick={() => handleSpeakDebtBill(rem)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-red-500 transition"
+              {billToast && (
+                <div className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-3 py-2 text-xs font-semibold text-emerald-300">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  {billToast}
+                </div>
+              )}
+
+              <div className="divide-y divide-zinc-800/80">
+                {reminders.map((rem) => (
+                  <div
+                    key={rem.id}
+                    className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0"
                   >
-                    <Volume2 className="h-3.5 w-3.5" />
-                    Speak Bill
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Recent Khata Ledger */}
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
-            <div className="flex items-center justify-between mb-2.5">
-              <h3 className="text-sm font-bold text-white">
-                {activeTab === "all" || activeTab === "education"
-                  ? "Recent Ledger Entries"
-                  : `${activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} Ledger`}
-              </h3>
-              <span className="text-xs text-zinc-400">
-                {visibleTransactions.slice(0, 6).length} records
-              </span>
-            </div>
-
-            <div className="divide-y divide-zinc-800/80">
-              {visibleTransactions.slice(0, 6).map((tx) => (
-                <div
-                  key={tx.id}
-                  className="flex items-center justify-between py-2.5 text-xs first:pt-0 last:pb-0"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-white">{tx.item}</p>
-                    <p className="text-zinc-400">{tx.dateLabel}</p>
-                  </div>
-                  <div className="text-right tabular-nums">
-                    <p
-                      className={`text-sm font-bold ${
-                        tx.type === "sale" ? "text-emerald-400" : "text-red-400"
-                      }`}
-                    >
-                      {tx.type === "sale" ? `+₹${tx.amount}` : `-₹${tx.amount}`}
-                    </p>
-                    {tx.profit > 0 && (
-                      <p className="text-[11px] font-semibold text-emerald-400/90">
-                        Profit +₹{tx.profit}
+                    <div>
+                      <p className="text-sm font-bold text-white">
+                        {rem.person} · <span className="text-red-400 tabular-nums">₹{rem.amount}</span>
                       </p>
-                    )}
+                      <p className="text-xs text-zinc-400">Due {rem.dueWhen}</p>
+                    </div>
+                    <button
+                      onClick={() => handleSpeakDebtBill(rem)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-red-500 transition"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" />
+                      Speak Bill
+                    </button>
                   </div>
-                </div>
-              ))}
-            </div>
-          </section>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Filtered Khata Ledger (Shown in All, Shop, Labour, Farm) */}
+          {activeTab !== "education" && (
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
+              <div className="flex items-center justify-between mb-2.5">
+                <h3 className="text-sm font-bold text-white">
+                  {activeTab === "all"
+                    ? "All Ledger Entries"
+                    : activeTab === "retail"
+                    ? "Shop Purchase & Sale Ledger"
+                    : activeTab === "labour"
+                    ? "Labour Wage Ledger"
+                    : "Farm Input & Crop Ledger"}
+                </h3>
+                <span className="text-xs text-zinc-400">
+                  {visibleTransactions.slice(0, 6).length} records
+                </span>
+              </div>
+
+              <div className="divide-y divide-zinc-800/80">
+                {visibleTransactions.slice(0, 6).map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="flex items-center justify-between py-2.5 text-xs first:pt-0 last:pb-0"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-white">{tx.item}</p>
+                      <p className="text-zinc-400">{tx.dateLabel}</p>
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <p
+                        className={`text-sm font-bold ${
+                          tx.type === "sale" ? "text-emerald-400" : "text-red-400"
+                        }`}
+                      >
+                        {tx.type === "sale" ? `+₹${tx.amount}` : `-₹${tx.amount}`}
+                      </p>
+                      {tx.profit > 0 && (
+                        <p className="text-[11px] font-semibold text-emerald-400/90">
+                          Profit +₹{tx.profit}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Evaluator Scenarios & Edge-Case Guards */}
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
@@ -1020,7 +1262,7 @@ export default function VoiceMunshiApp() {
           </section>
         </main>
 
-        {/* Anchored Dynamic Bottom Action Dock (With Quick Command Input + Mic) */}
+        {/* Anchored Dynamic Bottom Action Dock */}
         <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-md -translate-x-1/2 border-t border-zinc-800/90 bg-[#09090B]/95 px-4 py-2.5 backdrop-blur-md">
           <div className="mb-2 flex items-center justify-between text-[11px]">
             <span className="text-zinc-300 font-medium">
@@ -1048,7 +1290,6 @@ export default function VoiceMunshiApp() {
             </div>
           </div>
 
-          {/* Direct Text Command Fallback Bar */}
           <form onSubmit={handleTypedSubmit} className="mb-2 flex items-center gap-1.5">
             <input
               type="text"
