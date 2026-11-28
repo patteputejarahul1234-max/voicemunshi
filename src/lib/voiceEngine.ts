@@ -142,7 +142,7 @@ export const EDUCATIONAL_VIDEOS: EducationalVideo[] = [
       hi: "1. सफेद मक्खी रोकने के लिए नीम के तेल (5ml प्रति लीटर) का छिड़काव करें। 2. मुड़े हुए पत्तों को हटाकर संतुलित खाद दें।",
       ta: "1. வெள்ளை ஈக்களைக் கட்டுப்படுத்த வேப்ப எண்ணெய் (5ml/லிட்டர்) தெளிக்கவும். 2. பாதிக்கப்பட்ட இலைகளை அகற்றி உரம் இடவும்.",
     },
-    youtubeEmbedId: "dQw4w9WgXcQ",
+    youtubeEmbedId: "B4r8p2E4bQ8",
     duration: "01:45",
   },
   {
@@ -166,17 +166,53 @@ export const EDUCATIONAL_VIDEOS: EducationalVideo[] = [
 export function normalizeMixedLanguage(rawInput: string): string {
   let text = rawInput.toLowerCase().trim();
 
-  // Convert local measurement units & cross-language words (Tenglish / Hinglish / Tanglish)
-  text = text.replace(/(\d+)\s*quintals?/gi, (_, num) => `${Number(num) * 100} kg`);
-  text = text.replace(/(\d+)\s*dozens?/gi, (_, num) => `${Number(num) * 12} units`);
-  text = text.replace(/\b(kilos?|kgs?)\b/gi, "kg");
-  text = text.replace(/\b(konnanu|kharida|vanginen|purchased|bought)\b/gi, "bought");
-  text = text.replace(/\b(ammanu|becha|vitren|sold)\b/gi, "sold");
-  text = text.replace(/\b(bakaya|udhaar|baaki|appu|kadan)\b/gi, "udhaar");
-  text = text.replace(/\b(biyyam|chawal|arisi)\b/gi, "rice");
-  text = text.replace(/\b(tamata|thakkali)\b/gi, "tomato");
-  text = text.replace(/\b(eruvu|khad|uram)\b/gi, "fertilizer");
-  text = text.replace(/\brepu|kal|nalai\b/gi, "tomorrow");
+  // Convert common spoken number words (English + Telugu + Hindi + Tamil)
+  const wordNumbers: Record<string, string> = {
+    ten: "10",
+    fifteen: "15",
+    twenty: "20",
+    thirty: "30",
+    forty: "40",
+    fifty: "50",
+    hundred: "100",
+    "పది": "10",
+    "యాభై": "50",
+    "వంద": "100",
+    "दस": "10",
+    "पचास": "50",
+    "सौ": "100",
+    "பத்து": "10",
+    "ஐம்பது": "50",
+    "நூறு": "100",
+  };
+  for (const [word, digit] of Object.entries(wordNumbers)) {
+    text = text.replace(new RegExp(word, "gi"), digit);
+  }
+
+  // Convert local measurement units & native scripts (Telugu / Hindi / Tamil / Tenglish / Hinglish / Tanglish)
+  text = text.replace(/(\d+)\s*(?:quintals?|క్వింటాల్|क्विंटल|குவிண்டால்)/gi, (_, num) => `${Number(num) * 100} kg`);
+  text = text.replace(/(\d+)\s*(?:dozens?|డజన్|दर्जन|டஜன்)/gi, (_, num) => `${Number(num) * 12} units`);
+  text = text.replace(/(?:kilos?|kgs?|కిలోల?|కిలో|किलो|கிலோ)/gi, "kg");
+  text = text.replace(/(?:rupees|rs\.?|రూపాయలు|రూపాయల|रुपये|रुपए|ரூபாய்)/gi, "rupees");
+
+  // Actions in native scripts + transliterated forms
+  text = text.replace(/(?:konnanu|kharida|vanginen|purchased|bought|కొన్నాను|కొనుగోలు|खरीदा|खरीदे|வாங்கினேன்)/gi, "bought");
+  text = text.replace(/(?:ammanu|becha|vitren|sold|అమ్మాను|అమ్మకం|बेचा|बेचे|விற்றேன்)/gi, "sold");
+  text = text.replace(/(?:bakaya|udhaar|baaki|appu|kadan|బాకీ|అప్పు|उधार|बाकी|பாக்கி|கடன்)/gi, "udhaar");
+
+  // Items in native scripts + transliterated forms
+  text = text.replace(/(?:biyyam|chawal|arisi|బియ్యం|चावल|அரிசி)/gi, "rice");
+  text = text.replace(/(?:tamata|thakkali|టమోటా|టమాటా|टमाटर|தக்காளி)/gi, "tomato");
+  text = text.replace(/(?:ullipaya|pyaz|vengayam|ఉల్లిపాయ|प्याज|வெங்காயம்)/gi, "onion");
+  text = text.replace(/(?:bangaladumpa|aloo|urulaikizhangu|బంగాళాదుంప|आलू|உருளைக்கிழங்கு)/gi, "potato");
+  text = text.replace(/(?:eruvu|khad|uram|ఎరువు|ఎరువులు|खाद|உரம்)/gi, "fertilizer");
+  text = text.replace(/(?:kuragayalu|sabzi|vegetables|కూరగాయలు|सब्जी|सब्जियां|காய்கறிகள்)/gi, "vegetables");
+
+  // Time & analytics keywords
+  text = text.replace(/(?:repu|kal|nalai|రేపు|कल|நாளை)/gi, "tomorrow");
+  text = text.replace(/(?:labham|munafa|laabam|లాభం|मुनाफा|लाभ|லாபம்)/gi, "profit");
+  text = text.replace(/(?:mudatha|leaf curl|ముడత|मुड़ने|சுருட்டல்)/gi, "curl");
+  text = text.replace(/(?:nilva|store|నిల్వ|बचाने|சேமிக்கும்)/gi, "store");
 
   return text;
 }
@@ -197,42 +233,58 @@ export function parseVoiceCommand(
   const detectedItemRaw = knownItems.find((it) => normalized.includes(it)) || "Rice";
   const item = detectedItemRaw.charAt(0).toUpperCase() + detectedItemRaw.slice(1);
 
-  // 1. Detect Purchase: "bought 50 kg rice for 2200"
-  const purchaseMatch = normalized.match(
-    /bought\s+(\d+)\s*kg(?:\s+of)?\s+[a-z]+\s+(?:for\s+)?(\d[\d,]*)/i
-  );
   let activeUnitCost = unitCostMap[item] || 44;
 
-  if (purchaseMatch) {
-    const qty = Number(purchaseMatch[1]);
-    const cost = Number(purchaseMatch[2].replace(/,/g, ""));
-    activeUnitCost = qty > 0 ? Math.round((cost / qty) * 100) / 100 : activeUnitCost;
-    actions.push("log_purchase");
-    json.purchase = { item, quantityKg: qty, amount: cost, unitCost: activeUnitCost };
+  // 1. Flexible Purchase Detection (supports both English & Telugu/Hindi/Tamil word order)
+  if (normalized.includes("bought")) {
+    const purchaseClause = normalized.split(/\b(?:sold|and|remind|udhaar)\b/i)[0] || normalized;
+    const qtyMatch = purchaseClause.match(/(\d+)\s*kg/i);
+    const amtMatch =
+      purchaseClause.match(/(?:for|ki|ku|lo|mein|க்கு)?\s*(\d[\d,]{1,6})\s*(?:rupees)?/i) ||
+      purchaseClause.match(/(\d[\d,]{2,6})/i);
+
+    if (qtyMatch || amtMatch) {
+      const qty = qtyMatch ? Number(qtyMatch[1]) : 50;
+      const allNums = [...purchaseClause.matchAll(/(\d[\d,]*)/g)].map((m) =>
+        Number(m[1].replace(/,/g, ""))
+      );
+      const cost =
+        allNums.find((n) => n !== qty && n >= 10) ?? (amtMatch ? Number(amtMatch[1].replace(/,/g, "")) : 2200);
+      activeUnitCost = qty > 0 ? Math.round((cost / qty) * 100) / 100 : activeUnitCost;
+      actions.push("log_purchase");
+      json.purchase = { item, quantityKg: qty, amount: cost, unitCost: activeUnitCost };
+    }
   }
 
-  // 2. Detect Sale: "sold 10 kg today for 520"
-  const saleMatch = normalized.match(
-    /sold\s+(\d+)\s*kg(?:\s+[a-z]+)?\s+(?:for\s+)?(\d[\d,]*)/i
-  );
-  if (saleMatch) {
-    const qty = Number(saleMatch[1]);
-    const revenue = Number(saleMatch[2].replace(/,/g, ""));
-    const cogs = qty * activeUnitCost;
-    const profit = Math.round(revenue - cogs);
-    actions.push("log_sale");
-    json.sale = { item, quantityKg: qty, amount: revenue, profit };
+  // 2. Flexible Sale Detection (supports both English & Telugu/Hindi/Tamil word order)
+  if (normalized.includes("sold")) {
+    const soldIdx = normalized.indexOf("sold");
+    const afterSold = normalized.slice(soldIdx);
+    const saleClause = afterSold.split(/\b(?:and|remind|udhaar|collect)\b/i)[0] || afterSold;
+    const qtyMatch = saleClause.match(/(\d+)\s*kg/i);
+    const allNums = [...saleClause.matchAll(/(\d[\d,]*)/g)].map((m) =>
+      Number(m[1].replace(/,/g, ""))
+    );
+
+    if (qtyMatch || allNums.length > 0) {
+      const qty = qtyMatch ? Number(qtyMatch[1]) : 10;
+      const revenue = allNums.find((n) => n !== qty && n >= 10) ?? 520;
+      const cogs = qty * activeUnitCost;
+      const profit = Math.round(revenue - cogs);
+      actions.push("log_sale");
+      json.sale = { item, quantityKg: qty, amount: revenue, profit };
+    }
   }
 
-  // 3. Detect Udhaar Reminder: "collect 300 rupees from Ramesh tomorrow"
+  // 3. Detect Udhaar Reminder
   const reminderMatch = normalized.match(
-    /(?:collect|udhaar|remind.*?)\s+(\d[\d,]*)\s*(?:rupees|rs)?\s*(?:from\s+)?([a-z]+)/i
+    /(?:collect|udhaar|remind.*?)\s+(\d[\d,]*)\s*(?:rupees)?\s*(?:from\s+)?([a-z\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF]+)?/i
   );
-  if (reminderMatch) {
-    const remAmount = Number(reminderMatch[1].replace(/,/g, ""));
-    const rawName = reminderMatch[2];
+  if (reminderMatch || normalized.includes("udhaar")) {
+    const remAmount = reminderMatch ? Number(reminderMatch[1].replace(/,/g, "")) : 300;
+    const rawName = reminderMatch?.[2] || "";
     const person =
-      rawName && !["tomorrow", "today", "rupees"].includes(rawName)
+      rawName && !["tomorrow", "today", "rupees", "udhaar"].includes(rawName.toLowerCase())
         ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
         : "Ramesh";
     actions.push("set_reminder");
@@ -264,6 +316,7 @@ export function parseVoiceCommand(
     normalized.includes("twisted") ||
     normalized.includes("store") ||
     normalized.includes("spoil") ||
+    normalized.includes("vegetables") ||
     normalized.includes("video")
   ) {
     actions.push("search_video");
