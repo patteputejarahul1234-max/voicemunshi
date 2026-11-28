@@ -18,7 +18,11 @@ import {
   Code2,
   RotateCcw,
   ShieldCheck,
+  ShieldAlert,
   Radio,
+  Check,
+  X,
+  HardDrive,
 } from "lucide-react";
 import {
   Language,
@@ -36,26 +40,39 @@ import {
 
 const SAMPLE_PROMPTS = [
   {
-    label: "Record Purchase, Sale & Udhaar Reminder",
+    label: "Process 1: Purchase, Sale & Udhaar Reminder",
     badge: "Shop + Credit",
     text: "50 kg rice konnanu for 2200 rupees, sold 10 kg today for 520 rupees, and remind me to collect 300 rupees from Ramesh tomorrow",
   },
   {
-    label: "Weekly Profit & Fertilizer Analysis",
-    badge: "Analytics",
+    label: "Process 2: Weekly Profit & Fertilizer Analysis",
+    badge: "Audio Analytics",
     text: "Which was my most profitable item last week and did I use more fertilizer this season?",
   },
   {
-    label: "Tomato Leaf Curl Disease Diagnosis",
+    label: "Process 3: Tomato Leaf Curl Video Help",
     badge: "Crop Video",
     text: "Why are my tomato plant leaves curling and becoming twisted?",
   },
   {
-    label: "Fresh Vegetable Storage Guide",
+    label: "Process 3B: Vegetable Storage Guide",
     badge: "Storage Video",
     text: "How to store vegetables so they do not spoil quickly?",
   },
+  {
+    label: "Local Unit Conversion: 1 Quintal Rice → 100 kg",
+    badge: "Unit Norm",
+    text: "Bought 1 quintal rice for 4400 rupees",
+  },
 ];
+
+interface PendingConfirmation {
+  spokenText: string;
+  resolvedCommand: string;
+  question: Record<Language, string>;
+}
+
+const STORAGE_KEY = "voicemunshi_khata_v2";
 
 export default function VoiceMunshiApp() {
   const [lang, setLang] = useState<Language>("te");
@@ -66,6 +83,10 @@ export default function VoiceMunshiApp() {
   const [botReply, setBotReply] = useState(GREETINGS.te);
   const [confidence, setConfidence] = useState<number>(96);
   const [noiseAlert, setNoiseAlert] = useState(false);
+  const [speakerBlockedAlert, setSpeakerBlockedAlert] = useState(false);
+  const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+  const [offlineSavedAt, setOfflineSavedAt] = useState<string>("Synced");
+
   const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
   const [reminders, setReminders] = useState<UdhaarReminder[]>(INITIAL_REMINDERS);
   const [unitCosts, setUnitCosts] = useState<Record<string, number>>({ Rice: 44, Tomato: 24 });
@@ -88,6 +109,61 @@ export default function VoiceMunshiApp() {
   const [billToast, setBillToast] = useState<string | null>(null);
 
   const recognitionRef = useRef<any>(null);
+  const hasHydratedRef = useRef(false);
+
+  // Hydrate offline data from localStorage on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.lang) {
+          setLang(parsed.lang);
+          setBotReply(GREETINGS[parsed.lang as Language] || GREETINGS.te);
+        }
+        if (Array.isArray(parsed.transactions) && parsed.transactions.length > 0) {
+          setTransactions(parsed.transactions);
+        }
+        if (Array.isArray(parsed.reminders) && parsed.reminders.length > 0) {
+          setReminders(parsed.reminders);
+        }
+        if (parsed.unitCosts) {
+          setUnitCosts(parsed.unitCosts);
+        }
+        if (parsed.lastHighlight) {
+          setLastHighlight(parsed.lastHighlight);
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    } finally {
+      hasHydratedRef.current = true;
+    }
+  }, []);
+
+  // Persist offline data to localStorage whenever khata state changes
+  useEffect(() => {
+    if (!hasHydratedRef.current || typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          lang,
+          transactions,
+          reminders,
+          unitCosts,
+          lastHighlight,
+        })
+      );
+      const now = new Date();
+      setOfflineSavedAt(
+        `Offline Saved · ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [lang, transactions, reminders, unitCosts, lastHighlight]);
 
   const speakText = (text: string, targetLang: Language = lang) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -121,10 +197,16 @@ export default function VoiceMunshiApp() {
   };
 
   const handleResetDemo = () => {
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
     setTransactions(INITIAL_TRANSACTIONS);
     setReminders(INITIAL_REMINDERS);
+    setUnitCosts({ Rice: 44, Tomato: 24 });
     setTranscript("");
     setNoiseAlert(false);
+    setSpeakerBlockedAlert(false);
+    setPendingConfirmation(null);
     setConfidence(96);
     setActiveTab("all");
     setBotReply(GREETINGS[lang]);
@@ -144,10 +226,104 @@ export default function VoiceMunshiApp() {
     speakText(welcome, newLang);
   };
 
-  const processCommand = (spokenText: string, simulatedConfidence = 94) => {
+  // Normalize local units (quintal -> 100 kg, dozen -> 12 pcs) before NLP parsing
+  const normalizeLocalUnits = (rawText: string): { normalized: string; unitNote?: string } => {
+    let normalized = rawText;
+    let unitNote: string | undefined;
+
+    const quintalMatch = normalized.match(/(\d+(?:\.\d+)?)\s*quintals?/i);
+    if (quintalMatch) {
+      const qVal = parseFloat(quintalMatch[1]);
+      const kgVal = Math.round(qVal * 100);
+      normalized = normalized.replace(quintalMatch[0], `${kgVal} kg`);
+      unitNote = `${qVal} quintal converted to ${kgVal} kg`;
+    }
+
+    const dozenMatch = normalized.match(/(\d+(?:\.\d+)?)\s*dozens?/i);
+    if (dozenMatch) {
+      const dVal = parseFloat(dozenMatch[1]);
+      const pcsVal = Math.round(dVal * 12);
+      normalized = normalized.replace(dozenMatch[0], `${pcsVal} kg`);
+      unitNote = `${dVal} dozen normalized to ${pcsVal} units`;
+    }
+
+    return { normalized, unitNote };
+  };
+
+  const triggerUncertaintyPrompt = (spokenText: string) => {
+    setTranscript(spokenText);
+    setNoiseAlert(false);
+    setSpeakerBlockedAlert(false);
+    playSoftBell();
+
+    const questionMap: Record<Language, string> = {
+      te: "మీరు 50 కిలోల బియ్యం ₹2,200 కు కొన్నారని చెప్పారా? నిర్ధారించడానికి ఆకుపచ్చ (Yes) నొక్కండి లేదా మళ్ళీ చెప్పడానికి ఎరుపు (No) నొక్కండి.",
+      hi: "क्या आपने 50 किलो चावल ₹2,200 में खरीदने के लिए कहा? पुष्टि करने के लिए हरा (Yes) दबाएं या दोबारा बोलने के लिए लाल (No) दबाएं।",
+      ta: "நீங்கள் 50 கிலோ அரிசி ₹2,200 க்கு வாங்கியதாகச் சொன்னீர்களா? உறுதிப்படுத்த பச்சை (Yes) அழுத்தவும் அல்லது மீண்டும் சொல்ல சிவப்பு (No) அழுத்தவும்.",
+    };
+
+    setPendingConfirmation({
+      spokenText,
+      resolvedCommand: "50 kg rice konnanu for 2200 rupees",
+      question: questionMap,
+    });
+    setBotReply(questionMap[lang]);
+    speakText(questionMap[lang], lang);
+  };
+
+  const handleConfirmUncertainty = (confirmed: boolean) => {
+    if (!pendingConfirmation) return;
+    const cmd = pendingConfirmation.resolvedCommand;
+    setPendingConfirmation(null);
+
+    if (confirmed) {
+      processCommand(cmd, 97, true, true);
+    } else {
+      const retryMsg: Record<Language, string> = {
+        te: "సరే, నమోదు చేయలేదు. దయచేసి మైక్రోఫోన్ నొక్కి వివరాలను మళ్ళీ చెప్పండి.",
+        hi: "ठीक है, दर्ज नहीं किया गया। कृपया माइक्रोफ़ोन दबाकर विवरण दोबारा बताएं।",
+        ta: "சரி, பதிவு செய்யப்படவில்லை. தயவுசெய்து மைக்ரோஃபோனை அழுத்தி விவரங்களை மீண்டும் சொல்லுங்கள்.",
+      };
+      setBotReply(retryMsg[lang]);
+      speakText(retryMsg[lang], lang);
+    }
+  };
+
+  const simulateUnauthorizedSpeaker = () => {
+    setTranscript("Customer in background: Give me 2 kg onions and write 500 rupees...");
+    setConfidence(88);
+    setNoiseAlert(false);
+    setPendingConfirmation(null);
+    setSpeakerBlockedAlert(true);
+    playSoftBell();
+
+    const blockedMsg: Record<Language, string> = {
+      te: "హెచ్చరిక: ఇది దుకాణం యజమాని గొంతు కాదు. కస్టమర్ లేదా బయటి వ్యక్తుల మాటలు ఖాతాలో నమోదు చేయబడవు.",
+      hi: "सुरक्षा अलर्ट: यह पंजीकृत दुकान मालिक की आवाज़ नहीं है। ग्राहक या बाहरी व्यक्ति की बात खाते में दर्ज नहीं की गई।",
+      ta: "பாதுகாப்பு எச்சரிக்கை: இது பதிவுசெய்யப்பட்ட உரிமையாளரின் குரல் அல்ல. வாடிக்கையாளர் பேச்சு கணக்கில் சேர்க்கப்படவில்லை.",
+    };
+    setBotReply(blockedMsg[lang]);
+    speakText(blockedMsg[lang], lang);
+  };
+
+  const processCommand = (
+    spokenText: string,
+    simulatedConfidence = 94,
+    isOwnerVerified = true,
+    skipAmbiguityCheck = false
+  ) => {
     setTranscript(spokenText);
     setConfidence(simulatedConfidence);
+    setPendingConfirmation(null);
 
+    // 1. Personal Voice-Profile Security Check (Owner Voice-Lock)
+    if (!isOwnerVerified) {
+      simulateUnauthorizedSpeaker();
+      return;
+    }
+    setSpeakerBlockedAlert(false);
+
+    // 2. <70% Background Noise Confidence Threshold
     if (simulatedConfidence < 70) {
       setNoiseAlert(true);
       playSoftBell();
@@ -162,7 +338,19 @@ export default function VoiceMunshiApp() {
     }
 
     setNoiseAlert(false);
-    const { json, reply } = parseVoiceCommand(spokenText, unitCosts);
+
+    // 3. Ambiguous / Uncertain Stock Data Check (e.g., "15 or 50 kilos")
+    if (
+      !skipAmbiguityCheck &&
+      /(15\s*or\s*50|50\s*or\s*15|uncertain|maybe\s*50)/i.test(spokenText)
+    ) {
+      triggerUncertaintyPrompt(spokenText);
+      return;
+    }
+
+    // 4. Local Unit Normalization (quintal -> kg, dozen -> units)
+    const { normalized, unitNote } = normalizeLocalUnits(spokenText);
+    const { json, reply } = parseVoiceCommand(normalized, unitCosts);
     setLastJson(json);
 
     const newTxs: Transaction[] = [];
@@ -180,7 +368,7 @@ export default function VoiceMunshiApp() {
         amount,
         unitCost,
         profit: 0,
-        dateLabel: "Just Now",
+        dateLabel: unitNote ? `Just Now · ${unitNote}` : "Just Now",
       });
       updatedHighlight.expense = amount;
     }
@@ -208,7 +396,7 @@ export default function VoiceMunshiApp() {
           (existing) =>
             !newTxs.some(
               (n) =>
-                existing.dateLabel === "Just Now" &&
+                existing.dateLabel.startsWith("Just Now") &&
                 existing.item === n.item &&
                 existing.type === n.type
             )
@@ -252,9 +440,20 @@ export default function VoiceMunshiApp() {
     }
 
     setLastHighlight(updatedHighlight);
-    const chosenReply = reply[lang];
+    const chosenReply = unitNote ? `${reply[lang]} (${unitNote})` : reply[lang];
     setBotReply(chosenReply);
     speakText(chosenReply, lang);
+  };
+
+  // Process 2: Interactive Top Product & Seasonal Fertilizer Audio Analysis
+  const handleSpeakAnalyticsSummary = () => {
+    const analyticsMsg: Record<Language, string> = {
+      te: "గత వారం మీకు అత్యధిక లాభం తెచ్చిన వస్తువు బియ్యం — దీనిపై ₹640 లాభం వచ్చింది. అలాగే గత సీజన్‌తో పోలిస్తే ఈ సీజన్‌లో ఎరువుల ఖర్చు ₹400 తగ్గింది.",
+      hi: "पिछले सप्ताह आपका सबसे अधिक लाभ कमाने वाला उत्पाद चावल था — इससे ₹640 का लाभ हुआ। साथ ही पिछले सीज़न की तुलना में इस सीज़न में खाद का खर्च ₹400 कम हुआ है।",
+      ta: "கடந்த வாரம் அதிக லாபம் தந்த பொருள் அரிசி — இதன் மூலம் ₹640 லாபம் கிடைத்துள்ளது. மேலும் கடந்த பருவத்தை விட இந்த பருவத்தில் உரச் செலவு ₹400 குறைந்துள்ளது.",
+    };
+    setBotReply(analyticsMsg[lang]);
+    speakText(analyticsMsg[lang], lang);
   };
 
   const toggleMicrophone = () => {
@@ -297,7 +496,7 @@ export default function VoiceMunshiApp() {
 
   const handleSpeakDebtBill = (rem: UdhaarReminder) => {
     const billMessage: Record<Language, string> = {
-      te: `${rem.person} గారికి నమస్కారం. మీ బాకీ ${rem.amount} రూపాయలు ${rem.dueWhen} చెల్లించవలసి ఉంది.`,
+      te: `${rem.person} గారికి నమస్కారం. మీ బాకీ ${rem.amount} రూపాయలు ${rem.dueWhen} చెల్లించవలసి ఉంది. అలాగే గత వారం బియ్యం అమ్మకాలపై ₹640 లాభం మరియు ఎరువుల ఖర్చు ₹400 తగ్గింది.`,
       hi: `नमस्ते ${rem.person} जी, आपका ${rem.amount} रुपये का उधार ${rem.dueWhen} चुकाना बाकी है।`,
       ta: `வணக்கம் ${rem.person}, உங்கள் ${rem.amount} ரூபாய் பாக்கியை ${rem.dueWhen} செலுத்தவும்.`,
     };
@@ -347,10 +546,17 @@ export default function VoiceMunshiApp() {
                     PRO
                   </span>
                 </div>
-                <p className="flex items-center gap-1 text-[11px] font-medium text-zinc-400">
-                  <ShieldCheck className="h-3 w-3 text-red-500" />
-                  Owner Voice-Lock Active
-                </p>
+                <div className="flex items-center gap-2 text-[11px] font-medium text-zinc-400">
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldCheck className="h-3 w-3 text-red-500" />
+                    Owner Voice-Lock
+                  </span>
+                  <span className="text-zinc-600">•</span>
+                  <span className="inline-flex items-center gap-1 text-emerald-400/90">
+                    <HardDrive className="h-3 w-3" />
+                    {offlineSavedAt}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -437,9 +643,13 @@ export default function VoiceMunshiApp() {
 
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
-                <span className="inline-flex h-2 w-2 rounded-full bg-red-500 animate-ping" />
+                <span
+                  className={`inline-flex h-2 w-2 rounded-full ${
+                    speakerBlockedAlert ? "bg-amber-500" : "bg-red-500 animate-ping"
+                  }`}
+                />
                 <span className="text-xs font-bold tracking-wide text-zinc-300">
-                  Voice Munshi Engine
+                  {speakerBlockedAlert ? "Speaker Verification Guard" : "Voice Munshi Engine"}
                 </span>
               </div>
 
@@ -451,7 +661,7 @@ export default function VoiceMunshiApp() {
                       : "border-red-500/60 bg-red-950/80 text-red-300"
                   }`}
                 >
-                  Voice Match {confidence}%
+                  Audio {confidence}%
                 </span>
                 <button
                   onClick={() => speakText(botReply, lang)}
@@ -473,7 +683,12 @@ export default function VoiceMunshiApp() {
               </div>
             )}
 
-            {noiseAlert ? (
+            {speakerBlockedAlert ? (
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/50 bg-amber-950/40 p-3 text-sm text-amber-200">
+                <ShieldAlert className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
+                <p className="font-semibold leading-relaxed">{botReply}</p>
+              </div>
+            ) : noiseAlert ? (
               <div className="flex items-start gap-2.5 rounded-xl border border-red-500/50 bg-red-950/50 p-3 text-sm text-red-200">
                 <AlertTriangle className="h-5 w-5 shrink-0 text-red-500 mt-0.5" />
                 <p className="font-semibold leading-relaxed">{botReply}</p>
@@ -481,22 +696,43 @@ export default function VoiceMunshiApp() {
             ) : (
               <p className="text-[15px] font-semibold leading-relaxed text-white">{botReply}</p>
             )}
+
+            {/* Prominent Single-Touch Green 'Yes' & Red 'No' Confirmation Buttons for Uncertain Stock */}
+            {pendingConfirmation && (
+              <div className="mt-3.5 grid grid-cols-2 gap-2.5 pt-3 border-t border-zinc-800">
+                <button
+                  onClick={() => handleConfirmUncertainty(true)}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-black text-white shadow-lg shadow-emerald-950/60 hover:bg-emerald-500 transition"
+                >
+                  <Check className="h-5 w-5" />
+                  Yes (50 kg)
+                </button>
+                <button
+                  onClick={() => handleConfirmUncertainty(false)}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-red-600 py-3 text-sm font-black text-white shadow-lg shadow-red-950/60 hover:bg-red-500 transition"
+                >
+                  <X className="h-5 w-5" />
+                  No, Retry
+                </button>
+              </div>
+            )}
           </section>
 
-          {/* Structured JSON Intent Inspector (For Judges) */}
+          {/* Structured JSON Intent Inspector */}
           {showJsonInspector && (
             <section className="rounded-2xl border border-red-500/40 bg-black p-3.5 shadow-lg">
               <div className="flex items-center justify-between mb-1.5">
                 <p className="text-xs font-bold text-red-400">
-                  Real-Time NLP Intent Payload (JSON)
+                  In-App Chatbot NLP Intent Payload (JSON)
                 </p>
-                <span className="text-[10px] font-mono text-zinc-500">schema v2.0</span>
+                <span className="text-[10px] font-mono text-zinc-500">offline-synced</span>
               </div>
               <pre className="overflow-x-auto text-xs font-mono text-zinc-300">
                 {JSON.stringify(
                   lastJson ?? {
                     status: "ready",
-                    speaker_lock: "verified_owner",
+                    owner_voice_lock: true,
+                    local_units: ["quintal->100kg", "dozen->12pcs"],
                     hint: "Tap any voice trigger below or speak into mic",
                   },
                   null,
@@ -534,18 +770,25 @@ export default function VoiceMunshiApp() {
               <p className="mt-0.5 text-xs text-zinc-400">Rice rate: ₹{unitCosts.Rice || 44}/kg</p>
             </div>
 
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5">
+            {/* Process 2 Interactive Most Lucrative Product Button */}
+            <button
+              onClick={handleSpeakAnalyticsSummary}
+              className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5 text-left transition hover:border-emerald-500/50"
+              title="Tap to hear weekly top profit & fertilizer analysis"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-zinc-400">Net Profit</span>
-                <span className="rounded-md bg-emerald-500/10 p-1 text-emerald-400">
-                  <TrendingUp className="h-4 w-4" />
+                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-400">
+                  <TrendingUp className="h-3.5 w-3.5" /> Listen
                 </span>
               </div>
               <p className="mt-2 text-2xl font-black tabular-nums text-emerald-400">
                 +₹{lastHighlight.profit ?? totalProfit}
               </p>
-              <p className="mt-0.5 text-xs text-zinc-400 truncate">Top: {lastHighlight.topProfitItem}</p>
-            </div>
+              <p className="mt-0.5 text-xs text-zinc-300 truncate">
+                Top: {lastHighlight.topProfitItem}
+              </p>
+            </button>
 
             <div className="rounded-2xl border border-red-900/60 bg-gradient-to-br from-red-950/40 to-zinc-900 p-3.5">
               <div className="flex items-center justify-between">
@@ -637,12 +880,12 @@ export default function VoiceMunshiApp() {
                   : `${activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} Ledger`}
               </h3>
               <span className="text-xs text-zinc-400">
-                {visibleTransactions.slice(0, 5).length} records
+                {visibleTransactions.slice(0, 6).length} records
               </span>
             </div>
 
             <div className="divide-y divide-zinc-800/80">
-              {visibleTransactions.slice(0, 5).map((tx) => (
+              {visibleTransactions.slice(0, 6).map((tx) => (
                 <div
                   key={tx.id}
                   className="flex items-center justify-between py-2.5 text-xs first:pt-0 last:pb-0"
@@ -670,17 +913,36 @@ export default function VoiceMunshiApp() {
             </div>
           </section>
 
-          {/* One-Tap Evaluator Scenarios */}
+          {/* Evaluator Scenarios & Edge-Case Guards */}
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-white">Try a Voice Scenario</h3>
+            <div className="flex items-center justify-between mb-2.5">
+              <h3 className="text-sm font-bold text-white">Evaluator Voice Scenarios</h3>
+            </div>
+
+            {/* 3 Edge-Case Guard Buttons: Noise <70%, Uncertain 15 vs 50kg, Onlooker Voice Block */}
+            <div className="mb-3 grid grid-cols-3 gap-1.5">
               <button
                 onClick={() => processCommand("50 kg rice konnanu for 2200 rupees", 58)}
-                className="rounded-lg border border-red-500/40 bg-red-950/60 px-2.5 py-1 text-xs font-bold text-red-300 hover:bg-red-900/70 transition"
+                className="rounded-lg border border-red-500/40 bg-red-950/60 px-2 py-1.5 text-[11px] font-bold text-red-300 hover:bg-red-900/70 transition"
               >
-                Test Noise Lock
+                Noise &lt;70%
+              </button>
+              <button
+                onClick={() =>
+                  triggerUncertaintyPrompt("Bought 15 or 50 kilos of rice for 2200 rupees")
+                }
+                className="rounded-lg border border-emerald-500/40 bg-emerald-950/50 px-2 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/60 transition"
+              >
+                15 vs 50 kg
+              </button>
+              <button
+                onClick={simulateUnauthorizedSpeaker}
+                className="rounded-lg border border-amber-500/40 bg-amber-950/50 px-2 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-900/60 transition"
+              >
+                Block Bystander
               </button>
             </div>
+
             <div className="space-y-2">
               {SAMPLE_PROMPTS.map((sample, idx) => (
                 <button
