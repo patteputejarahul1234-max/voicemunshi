@@ -44,33 +44,121 @@ import {
   parseVoiceCommand,
 } from "@/lib/voiceEngine";
 
-const SAMPLE_PROMPTS = [
+interface PromptItem {
+  label: string;
+  badge: string;
+  text: string;
+}
+
+const TAB_SCENARIOS: Record<
+  DomainTab,
   {
-    label: "Process 1: Purchase, Sale & Udhaar Reminder",
-    badge: "Shop + Credit",
-    text: "50 kg rice konnanu for 2200 rupees, sold 10 kg today for 520 rupees, and remind me to collect 300 rupees from Rahul tomorrow",
+    sectionTitle: string;
+    showGuardrails: boolean;
+    prompts: PromptItem[];
+  }
+> = {
+  all: {
+    sectionTitle: "End-to-End Evaluator Scenarios",
+    showGuardrails: true,
+    prompts: [
+      {
+        label: "Process 1: Purchase, Sale & Udhaar Reminder",
+        badge: "Shop + Credit",
+        text: "50 kg rice konnanu for 2200 rupees, sold 10 kg today for 520 rupees, and remind me to collect 300 rupees from Rahul tomorrow",
+      },
+      {
+        label: "Process 2: Weekly Profit & Fertilizer Analysis",
+        badge: "Audio Analytics",
+        text: "Which was my most profitable item last week and did I use more fertilizer this season?",
+      },
+      {
+        label: "Process 3: Tomato Leaf Curl Video Help",
+        badge: "Crop Video",
+        text: "Why are my tomato plant leaves curling and becoming twisted?",
+      },
+    ],
   },
-  {
-    label: "Process 2: Weekly Profit & Fertilizer Analysis",
-    badge: "Audio Analytics",
-    text: "Which was my most profitable item last week and did I use more fertilizer this season?",
+  retail: {
+    sectionTitle: "Shop & Udhaar Voice Prompts",
+    showGuardrails: true,
+    prompts: [
+      {
+        label: "Log Sale + Credit Reminder",
+        badge: "Retail + Udhaar",
+        text: "Sold 10 kg rice today for 520 rupees and remind me to collect 300 rupees from Rahul tomorrow",
+      },
+      {
+        label: "Check Top Profitable Product",
+        badge: "Profit Query",
+        text: "Which was my most profitable item last week?",
+      },
+      {
+        label: "Check Pending Customer Credit",
+        badge: "Udhaar Check",
+        text: "Rahul and Akash udhaar entha?",
+      },
+      {
+        label: "Local Unit Conversion (1 Quintal → 100 kg)",
+        badge: "Unit Norm",
+        text: "Bought 1 quintal rice for 4400 rupees",
+      },
+    ],
   },
-  {
-    label: "Process 3: Tomato Leaf Curl Video Help",
-    badge: "Crop Video",
-    text: "Why are my tomato plant leaves curling and becoming twisted?",
+  labour: {
+    sectionTitle: "Labour & Wage Voice Prompts",
+    showGuardrails: false,
+    prompts: [
+      {
+        label: "Check Total Labour Expenditure",
+        badge: "Wage Audit",
+        text: "How much did I spend on labour?",
+      },
+      {
+        label: "Ask Harvest Worker Summary",
+        badge: "Field Crew",
+        text: "Labour kharchu entha?",
+      },
+    ],
   },
-  {
-    label: "Process 3B: Vegetable Storage Guide",
-    badge: "Storage Video",
-    text: "How to store vegetables so they do not spoil quickly?",
+  farming: {
+    sectionTitle: "Farm & Fertilizer Voice Prompts",
+    showGuardrails: false,
+    prompts: [
+      {
+        label: "Seasonal Fertilizer Comparison",
+        badge: "Cost Savings",
+        text: "Did I use more fertilizer this season?",
+      },
+      {
+        label: "Log New Fertilizer Purchase",
+        badge: "Farm Input",
+        text: "Bought 25 kg fertilizer for 700 rupees",
+      },
+      {
+        label: "Open Tomato Leaf Curl Treatment",
+        badge: "Crop Care",
+        text: "Why are my tomato plant leaves curling and becoming twisted?",
+      },
+    ],
   },
-  {
-    label: "Local Unit Conversion: 1 Quintal Rice → 100 kg",
-    badge: "Unit Norm",
-    text: "Bought 1 quintal rice for 4400 rupees",
+  education: {
+    sectionTitle: "Ask Krishi & Vyapar Video Questions",
+    showGuardrails: false,
+    prompts: [
+      {
+        label: "Topic 1: Tomato Leaf Curl Prevention",
+        badge: "01:45 Guide",
+        text: "Why are my tomato plant leaves curling and becoming twisted?",
+      },
+      {
+        label: "Topic 2: Zero-Spoilage Vegetable Storage",
+        badge: "02:10 Guide",
+        text: "How to store vegetables so they do not spoil quickly?",
+      },
+    ],
   },
-];
+};
 
 const VIDEO_VISUAL_STEPS: Record<
   string,
@@ -249,7 +337,6 @@ export default function VoiceMunshiApp() {
     }
   };
 
-  // Dynamic live calculations from ledger
   const retailTransactions = transactions.filter((t) => t.category === "retail");
   const labourTransactions = transactions.filter((t) => t.category === "labour");
   const farmingTransactions = transactions.filter((t) => t.category === "farming");
@@ -699,6 +786,7 @@ export default function VoiceMunshiApp() {
 
   const nextReminder = reminders[0];
   const currentVideoGuide = VIDEO_VISUAL_STEPS[activeVideo.id] || VIDEO_VISUAL_STEPS["vid-tomato"];
+  const activeTabScenarios = TAB_SCENARIOS[activeTab];
 
   return (
     <div className="min-h-screen bg-[#050506] text-zinc-100 selection:bg-red-600 selection:text-white">
@@ -1232,39 +1320,44 @@ export default function VoiceMunshiApp() {
             </section>
           )}
 
-          {/* Evaluator Scenarios & Edge-Case Guards */}
+          {/* Dynamic Section-Specific Scenarios & Guardrails */}
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
             <div className="flex items-center justify-between mb-2.5">
-              <h3 className="text-sm font-bold text-white">Evaluator Voice Scenarios</h3>
+              <h3 className="text-sm font-bold text-white">{activeTabScenarios.sectionTitle}</h3>
+              <span className="text-[10px] uppercase tracking-wider font-bold text-zinc-500">
+                {activeTab === "all" ? "Full Suite" : `${activeTab} mode`}
+              </span>
             </div>
 
-            <div className="mb-3 grid grid-cols-3 gap-1.5">
-              <button
-                onClick={() => processCommand("50 kg rice konnanu for 2200 rupees", 58)}
-                className="rounded-lg border border-red-500/40 bg-red-950/60 px-2 py-1.5 text-[11px] font-bold text-red-300 hover:bg-red-900/70 transition"
-              >
-                Noise &lt;70%
-              </button>
-              <button
-                onClick={() =>
-                  triggerUncertaintyPrompt("Bought 15 or 50 kilos of rice for 2200 rupees")
-                }
-                className="rounded-lg border border-emerald-500/40 bg-emerald-950/50 px-2 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/60 transition"
-              >
-                15 vs 50 kg
-              </button>
-              <button
-                onClick={simulateUnauthorizedSpeaker}
-                className="rounded-lg border border-amber-500/40 bg-amber-950/50 px-2 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-900/60 transition"
-              >
-                Block Bystander
-              </button>
-            </div>
+            {activeTabScenarios.showGuardrails && (
+              <div className="mb-3 grid grid-cols-3 gap-1.5">
+                <button
+                  onClick={() => processCommand("50 kg rice konnanu for 2200 rupees", 58)}
+                  className="rounded-lg border border-red-500/40 bg-red-950/60 px-2 py-1.5 text-[11px] font-bold text-red-300 hover:bg-red-900/70 transition"
+                >
+                  Noise &lt;70%
+                </button>
+                <button
+                  onClick={() =>
+                    triggerUncertaintyPrompt("Bought 15 or 50 kilos of rice for 2200 rupees")
+                  }
+                  className="rounded-lg border border-emerald-500/40 bg-emerald-950/50 px-2 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/60 transition"
+                >
+                  15 vs 50 kg
+                </button>
+                <button
+                  onClick={simulateUnauthorizedSpeaker}
+                  className="rounded-lg border border-amber-500/40 bg-amber-950/50 px-2 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-900/60 transition"
+                >
+                  Block Bystander
+                </button>
+              </div>
+            )}
 
             <div className="space-y-2">
-              {SAMPLE_PROMPTS.map((sample, idx) => (
+              {activeTabScenarios.prompts.map((sample, idx) => (
                 <button
-                  key={idx}
+                  key={`${activeTab}-${idx}`}
                   onClick={() => processCommand(sample.text, 95)}
                   className="w-full rounded-xl border border-zinc-800 bg-black/50 p-3 text-left transition hover:border-red-500/60 hover:bg-zinc-950"
                 >
