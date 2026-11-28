@@ -163,10 +163,15 @@ export const EDUCATIONAL_VIDEOS: EducationalVideo[] = [
   },
 ];
 
+function extractAllNumbers(text: string): number[] {
+  const matches = text.match(/\d[\d,]*/g);
+  if (!matches) return [];
+  return matches.map((m) => Number(m.replace(/,/g, "")));
+}
+
 export function normalizeMixedLanguage(rawInput: string): string {
   let text = rawInput.toLowerCase().trim();
 
-  // Convert common spoken number words (English + Telugu + Hindi + Tamil)
   const wordNumbers: Record<string, string> = {
     ten: "10",
     fifteen: "15",
@@ -185,22 +190,20 @@ export function normalizeMixedLanguage(rawInput: string): string {
     "ஐம்பது": "50",
     "நூறு": "100",
   };
-  for (const [word, digit] of Object.entries(wordNumbers)) {
-    text = text.replace(new RegExp(word, "gi"), digit);
-  }
 
-  // Convert local measurement units & native scripts (Telugu / Hindi / Tamil / Tenglish / Hinglish / Tanglish)
+  Object.keys(wordNumbers).forEach((word) => {
+    text = text.replace(new RegExp(word, "gi"), wordNumbers[word]);
+  });
+
   text = text.replace(/(\d+)\s*(?:quintals?|క్వింటాల్|क्विंटल|குவிண்டால்)/gi, (_, num) => `${Number(num) * 100} kg`);
   text = text.replace(/(\d+)\s*(?:dozens?|డజన్|दर्जन|டஜன்)/gi, (_, num) => `${Number(num) * 12} units`);
   text = text.replace(/(?:kilos?|kgs?|కిలోల?|కిలో|किलो|கிலோ)/gi, "kg");
   text = text.replace(/(?:rupees|rs\.?|రూపాయలు|రూపాయల|रुपये|रुपए|ரூபாய்)/gi, "rupees");
 
-  // Actions in native scripts + transliterated forms
   text = text.replace(/(?:konnanu|kharida|vanginen|purchased|bought|కొన్నాను|కొనుగోలు|खरीदा|खरीदे|வாங்கினேன்)/gi, "bought");
   text = text.replace(/(?:ammanu|becha|vitren|sold|అమ్మాను|అమ్మకం|बेचा|बेचे|விற்றேன்)/gi, "sold");
   text = text.replace(/(?:bakaya|udhaar|baaki|appu|kadan|బాకీ|అప్పు|उधार|बाकी|பாக்கி|கடன்)/gi, "udhaar");
 
-  // Items in native scripts + transliterated forms
   text = text.replace(/(?:biyyam|chawal|arisi|బియ్యం|चावल|அரிசி)/gi, "rice");
   text = text.replace(/(?:tamata|thakkali|టమోటా|టమాటా|टमाटर|தக்காளி)/gi, "tomato");
   text = text.replace(/(?:ullipaya|pyaz|vengayam|ఉల్లిపాయ|प्याज|வெங்காயம்)/gi, "onion");
@@ -208,7 +211,6 @@ export function normalizeMixedLanguage(rawInput: string): string {
   text = text.replace(/(?:eruvu|khad|uram|ఎరువు|ఎరువులు|खाद|உரம்)/gi, "fertilizer");
   text = text.replace(/(?:kuragayalu|sabzi|vegetables|కూరగాయలు|सब्जी|सब्जियां|காய்கறிகள்)/gi, "vegetables");
 
-  // Time & analytics keywords
   text = text.replace(/(?:repu|kal|nalai|రేపు|कल|நாளை)/gi, "tomorrow");
   text = text.replace(/(?:labham|munafa|laabam|లాభం|मुनाफा|लाभ|லாபம்)/gi, "profit");
   text = text.replace(/(?:mudatha|leaf curl|ముడత|मुड़ने|சுருட்டல்)/gi, "curl");
@@ -228,43 +230,34 @@ export function parseVoiceCommand(
     normalizedText: normalized,
   };
 
-  // Detect item name
   const knownItems = ["rice", "tomato", "onion", "potato", "wheat", "dal", "fertilizer"];
   const detectedItemRaw = knownItems.find((it) => normalized.includes(it)) || "Rice";
   const item = detectedItemRaw.charAt(0).toUpperCase() + detectedItemRaw.slice(1);
 
   let activeUnitCost = unitCostMap[item] || 44;
 
-  // 1. Flexible Purchase Detection (supports both English & Telugu/Hindi/Tamil word order)
+  // 1. Purchase Detection
   if (normalized.includes("bought")) {
     const purchaseClause = normalized.split(/\b(?:sold|and|remind|udhaar)\b/i)[0] || normalized;
     const qtyMatch = purchaseClause.match(/(\d+)\s*kg/i);
-    const amtMatch =
-      purchaseClause.match(/(?:for|ki|ku|lo|mein|க்கு)?\s*(\d[\d,]{1,6})\s*(?:rupees)?/i) ||
-      purchaseClause.match(/(\d[\d,]{2,6})/i);
+    const allNums = extractAllNumbers(purchaseClause);
 
-    if (qtyMatch || amtMatch) {
+    if (qtyMatch || allNums.length > 0) {
       const qty = qtyMatch ? Number(qtyMatch[1]) : 50;
-      const allNums = [...purchaseClause.matchAll(/(\d[\d,]*)/g)].map((m) =>
-        Number(m[1].replace(/,/g, ""))
-      );
-      const cost =
-        allNums.find((n) => n !== qty && n >= 10) ?? (amtMatch ? Number(amtMatch[1].replace(/,/g, "")) : 2200);
+      const cost = allNums.find((n) => n !== qty && n >= 10) ?? 2200;
       activeUnitCost = qty > 0 ? Math.round((cost / qty) * 100) / 100 : activeUnitCost;
       actions.push("log_purchase");
       json.purchase = { item, quantityKg: qty, amount: cost, unitCost: activeUnitCost };
     }
   }
 
-  // 2. Flexible Sale Detection (supports both English & Telugu/Hindi/Tamil word order)
+  // 2. Sale Detection
   if (normalized.includes("sold")) {
     const soldIdx = normalized.indexOf("sold");
     const afterSold = normalized.slice(soldIdx);
     const saleClause = afterSold.split(/\b(?:and|remind|udhaar|collect)\b/i)[0] || afterSold;
     const qtyMatch = saleClause.match(/(\d+)\s*kg/i);
-    const allNums = [...saleClause.matchAll(/(\d[\d,]*)/g)].map((m) =>
-      Number(m[1].replace(/,/g, ""))
-    );
+    const allNums = extractAllNumbers(saleClause);
 
     if (qtyMatch || allNums.length > 0) {
       const qty = qtyMatch ? Number(qtyMatch[1]) : 10;
@@ -276,7 +269,7 @@ export function parseVoiceCommand(
     }
   }
 
-  // 3. Detect Udhaar Reminder
+  // 3. Udhaar Reminder Detection
   const reminderMatch = normalized.match(
     /(?:collect|udhaar|remind.*?)\s+(\d[\d,]*)\s*(?:rupees)?\s*(?:from\s+)?([a-z\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF]+)?/i
   );
@@ -295,7 +288,7 @@ export function parseVoiceCommand(
     };
   }
 
-  // 4. Detect Analytics Query
+  // 4. Analytics Query Detection
   if (
     normalized.includes("profit") ||
     normalized.includes("best") ||
@@ -308,7 +301,7 @@ export function parseVoiceCommand(
     json.analyticsQuery = normalized.includes("fertilizer") ? "fertilizer_compare" : "top_profit";
   }
 
-  // 5. Detect Educational Video Query
+  // 5. Educational Video Query Detection
   if (
     normalized.includes("why") ||
     normalized.includes("how") ||
@@ -323,7 +316,6 @@ export function parseVoiceCommand(
     json.videoQuery = normalized;
   }
 
-  // Build natural conversational replies in Telugu, Hindi, and Tamil
   if (json.purchase || json.sale || json.reminder) {
     const profitVal = json.sale?.profit ?? 80;
     const remPerson = json.reminder?.person ?? "Ramesh";
@@ -361,7 +353,6 @@ export function parseVoiceCommand(
     };
   }
 
-  // Default fallback
   actions.push("query_analytics");
   return {
     json,
