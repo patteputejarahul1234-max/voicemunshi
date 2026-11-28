@@ -15,14 +15,15 @@ import {
   TrendingUp,
   AlertTriangle,
   CheckCircle2,
-  Code2,
   RotateCcw,
   ShieldCheck,
   ShieldAlert,
   Radio,
   Check,
   X,
-  HardDrive,
+  Wifi,
+  WifiOff,
+  Send,
 } from "lucide-react";
 import {
   Language,
@@ -34,7 +35,6 @@ import {
   Transaction,
   UdhaarReminder,
   EducationalVideo,
-  ParsedIntentJSON,
   parseVoiceCommand,
 } from "@/lib/voiceEngine";
 
@@ -72,7 +72,7 @@ interface PendingConfirmation {
   question: Record<Language, string>;
 }
 
-const STORAGE_KEY = "voicemunshi_khata_v2";
+const STORAGE_KEY = "voicemunshi_khata_v3";
 
 export default function VoiceMunshiApp() {
   const [lang, setLang] = useState<Language>("te");
@@ -80,6 +80,7 @@ export default function VoiceMunshiApp() {
   const [activeTab, setActiveTab] = useState<"all" | "retail" | "labour" | "farming" | "education">("all");
   const [isListening, setIsListening] = useState(false);
   const [liveInterimText, setLiveInterimText] = useState("");
+  const [typedCommand, setTypedCommand] = useState("");
   const [micStatusError, setMicStatusError] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [transcript, setTranscript] = useState("");
@@ -88,32 +89,32 @@ export default function VoiceMunshiApp() {
   const [noiseAlert, setNoiseAlert] = useState(false);
   const [speakerBlockedAlert, setSpeakerBlockedAlert] = useState(false);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
-  const [offlineSavedAt, setOfflineSavedAt] = useState<string>("Synced");
+  const [isOnline, setIsOnline] = useState<boolean>(true);
 
   const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
   const [reminders, setReminders] = useState<UdhaarReminder[]>(INITIAL_REMINDERS);
   const [unitCosts, setUnitCosts] = useState<Record<string, number>>({ Rice: 44, Tomato: 24 });
-  const [lastHighlight, setLastHighlight] = useState<{
-    income?: number;
-    expense?: number;
-    profit?: number;
-    reminder?: string;
-    topProfitItem?: string;
-  }>({
-    income: 520,
-    expense: 2200,
-    profit: 80,
-    reminder: "Collect ₹300 from Ramesh tomorrow",
-    topProfitItem: "Rice (₹640 profit)",
-  });
   const [activeVideo, setActiveVideo] = useState<EducationalVideo | null>(null);
-  const [lastJson, setLastJson] = useState<ParsedIntentJSON | null>(null);
-  const [showJsonInspector, setShowJsonInspector] = useState(false);
   const [billToast, setBillToast] = useState<string | null>(null);
 
   const recognitionRef = useRef<any>(null);
   const hasHydratedRef = useRef(false);
 
+  // Track real network status instead of showing static "Offline Saved"
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsOnline(navigator.onLine);
+    const goOnline = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
+  }, []);
+
+  // Hydrate saved khata state from localStorage
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
@@ -133,9 +134,6 @@ export default function VoiceMunshiApp() {
         if (parsed.unitCosts) {
           setUnitCosts(parsed.unitCosts);
         }
-        if (parsed.lastHighlight) {
-          setLastHighlight(parsed.lastHighlight);
-        }
       }
     } catch {
       // Ignore storage read errors
@@ -144,6 +142,7 @@ export default function VoiceMunshiApp() {
     }
   }, []);
 
+  // Persist khata state automatically
   useEffect(() => {
     if (!hasHydratedRef.current || typeof window === "undefined") return;
     try {
@@ -154,17 +153,12 @@ export default function VoiceMunshiApp() {
           transactions,
           reminders,
           unitCosts,
-          lastHighlight,
         })
-      );
-      const now = new Date();
-      setOfflineSavedAt(
-        `Offline Saved · ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [lang, transactions, reminders, unitCosts, lastHighlight]);
+  }, [lang, transactions, reminders, unitCosts]);
 
   const speakText = (text: string, targetLang: Language = lang) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -206,6 +200,7 @@ export default function VoiceMunshiApp() {
     setUnitCosts({ Rice: 44, Tomato: 24 });
     setTranscript("");
     setLiveInterimText("");
+    setTypedCommand("");
     setMicStatusError(null);
     setNoiseAlert(false);
     setSpeakerBlockedAlert(false);
@@ -213,13 +208,6 @@ export default function VoiceMunshiApp() {
     setConfidence(96);
     setActiveTab("all");
     setBotReply(GREETINGS[lang]);
-    setLastHighlight({
-      income: 520,
-      expense: 2200,
-      profit: 80,
-      reminder: "Collect ₹300 from Ramesh tomorrow",
-      topProfitItem: "Rice (₹640 profit)",
-    });
   };
 
   const handleLanguageChange = (newLang: Language) => {
@@ -314,6 +302,7 @@ export default function VoiceMunshiApp() {
     isOwnerVerified = true,
     skipAmbiguityCheck = false
   ) => {
+    if (!spokenText.trim()) return;
     setTranscript(spokenText);
     setConfidence(simulatedConfidence);
     setPendingConfirmation(null);
@@ -350,10 +339,8 @@ export default function VoiceMunshiApp() {
 
     const { normalized, unitNote } = normalizeLocalUnits(spokenText);
     const { json, reply } = parseVoiceCommand(normalized, unitCosts);
-    setLastJson(json);
 
     const newTxs: Transaction[] = [];
-    const updatedHighlight = { ...lastHighlight };
 
     if (json.purchase) {
       const { item, quantityKg, amount, unitCost } = json.purchase;
@@ -367,9 +354,8 @@ export default function VoiceMunshiApp() {
         amount,
         unitCost,
         profit: 0,
-        dateLabel: unitNote ? `Just Now · ${unitNote}` : "Just Now",
+        dateLabel: unitNote ? `Today · ${unitNote}` : "Today",
       });
-      updatedHighlight.expense = amount;
     }
 
     if (json.sale) {
@@ -383,25 +369,12 @@ export default function VoiceMunshiApp() {
         amount,
         unitCost: unitCosts[item] || 44,
         profit,
-        dateLabel: "Just Now",
+        dateLabel: "Today",
       });
-      updatedHighlight.income = amount;
-      updatedHighlight.profit = profit;
     }
 
     if (newTxs.length > 0) {
-      setTransactions((prev) => {
-        const filtered = prev.filter(
-          (existing) =>
-            !newTxs.some(
-              (n) =>
-                existing.dateLabel.startsWith("Just Now") &&
-                existing.item === n.item &&
-                existing.type === n.type
-            )
-        );
-        return [...newTxs, ...filtered];
-      });
+      setTransactions((prev) => [...newTxs, ...prev]);
       setActiveTab("retail");
     }
 
@@ -422,11 +395,6 @@ export default function VoiceMunshiApp() {
           ...withoutSamePerson,
         ];
       });
-      updatedHighlight.reminder = `Collect ₹${amount} from ${person} (${dueWhen})`;
-    }
-
-    if (json.analyticsQuery) {
-      updatedHighlight.topProfitItem = "Rice (₹640 profit)";
     }
 
     if (json.videoQuery) {
@@ -438,17 +406,49 @@ export default function VoiceMunshiApp() {
       setActiveTab("education");
     }
 
-    setLastHighlight(updatedHighlight);
     const chosenReply = unitNote ? `${reply[lang]} (${unitNote})` : reply[lang];
     setBotReply(chosenReply);
     speakText(chosenReply, lang);
   };
 
+  // Dynamic live calculations from actual ledger transactions
+  const totalSales = transactions
+    .filter((t) => t.type === "sale")
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const todaySales = transactions
+    .filter((t) => t.type === "sale" && t.dateLabel.startsWith("Today"))
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const totalExpenditure = transactions
+    .filter((t) => t.type !== "sale")
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const totalNetProfit = transactions
+    .filter((t) => t.type === "sale")
+    .reduce((acc, t) => acc + t.profit, 0);
+
+  // Dynamically compute top profitable product from current sales
+  const profitByProduct: Record<string, number> = {};
+  transactions
+    .filter((t) => t.type === "sale")
+    .forEach((t) => {
+      const baseName = t.item.split(" (")[0];
+      profitByProduct[baseName] = (profitByProduct[baseName] || 0) + t.profit;
+    });
+
+  const topProductEntry = Object.entries(profitByProduct).sort((a, b) => b[1] - a[1])[0] || [
+    "Rice",
+    640,
+  ];
+  const topProductName = topProductEntry[0];
+  const topProductProfit = topProductEntry[1];
+
   const handleSpeakAnalyticsSummary = () => {
     const analyticsMsg: Record<Language, string> = {
-      te: "గత వారం మీకు అత్యధిక లాభం తెచ్చిన వస్తువు బియ్యం — దీనిపై ₹640 లాభం వచ్చింది. అలాగే గత సీజన్‌తో పోలిస్తే ఈ సీజన్‌లో ఎరువుల ఖర్చు ₹400 తగ్గింది.",
-      hi: "पिछले सप्ताह आपका सबसे अधिक लाभ कमाने वाला उत्पाद चावल था — इससे ₹640 का लाभ हुआ। साथ ही पिछले सीज़न की तुलना में इस सीज़न में खाद का खर्च ₹400 कम हुआ है।",
-      ta: "கடந்த வாரம் அதிக லாபம் தந்த பொருள் அரிசி — இதன் மூலம் ₹640 லாபம் கிடைத்துள்ளது. மேலும் கடந்த பருவத்தை விட இந்த பருவத்தில் உரச் செலவு ₹400 குறைந்துள்ளது.",
+      te: `మీ ప్రస్తుత మొత్తం అమ్మకాలు ₹${totalSales}, నికర లాభం ₹${totalNetProfit}. అత్యధిక లాభం తెచ్చిన వస్తువు ${topProductName} — దీనిపై ₹${topProductProfit} లాభం వచ్చింది. అలాగే ఈ సీజన్‌లో ఎరువుల ఖర్చు ₹400 తగ్గింది.`,
+      hi: `आपकी कुल बिक्री ₹${totalSales} और शुद्ध लाभ ₹${totalNetProfit} है। सबसे अधिक मुनाफा देने वाला उत्पाद ${topProductName} है — इससे ₹${topProductProfit} का लाभ हुआ है। साथ ही इस सीज़न में खाद का खर्च ₹400 कम हुआ है।`,
+      ta: `உங்கள் மொத்த விற்பனை ₹${totalSales} மற்றும் நிகர லாபம் ₹${totalNetProfit}. அதிக லாபம் தந்த பொருள் ${topProductName} — இதன் மூலம் ₹${topProductProfit} லாபம் கிடைத்துள்ளது. மேலும் இந்த பருவத்தில் உரச் செலவு ₹400 குறைந்துள்ளது.`,
     };
     setBotReply(analyticsMsg[lang]);
     speakText(analyticsMsg[lang], lang);
@@ -467,7 +467,7 @@ export default function VoiceMunshiApp() {
 
     if (!SpeechRecognition) {
       setMicStatusError(
-        "Live speech recognition requires Google Chrome or Edge. Please open this link in Chrome."
+        "Live voice requires Google Chrome. You can also type your command in the box below."
       );
       return;
     }
@@ -483,7 +483,6 @@ export default function VoiceMunshiApp() {
 
     try {
       const recognition = new SpeechRecognition();
-      // en-IN captures Tenglish/Hinglish/Tanglish & numbers accurately; native mode uses te-IN/hi-IN/ta-IN
       recognition.lang = micMode === "tenglish" ? "en-IN" : LANGUAGE_LABELS[lang].ttsCode;
       recognition.continuous = false;
       recognition.interimResults = true;
@@ -526,18 +525,18 @@ export default function VoiceMunshiApp() {
         const errCode = event?.error || "unknown";
         if (errCode === "not-allowed" || errCode === "service-not-allowed") {
           setMicStatusError(
-            "Microphone blocked. Click the lock/tune icon next to voicemunshi.vercel.app and Allow Microphone."
+            "Mic blocked by browser/overlay. Close any floating bubbles on screen, allow Mic in site settings, or type your command below."
           );
         } else if (errCode === "no-speech") {
           setMicStatusError(
-            "No voice heard. Tap Tap & Speak and speak immediately into the mic."
+            "No voice detected. Tap the red mic button and speak clearly, or type your command below."
           );
         } else if (errCode === "network") {
           setMicStatusError(
-            "Speech service needs active internet. Check connection or tap a scenario below."
+            "Speech recognition needs active internet. Check data/Wi-Fi or type your command below."
           );
         } else if (errCode !== "aborted") {
-          setMicStatusError(`Mic error (${errCode}). Tap Speak again to retry.`);
+          setMicStatusError(`Mic error (${errCode}). Tap Speak again or type your command below.`);
         }
       };
 
@@ -550,8 +549,15 @@ export default function VoiceMunshiApp() {
       recognition.start();
     } catch {
       setIsListening(false);
-      setMicStatusError("Could not start microphone. Please allow mic permission in Chrome.");
+      setMicStatusError("Could not start mic. Allow microphone permission or type below.");
     }
+  };
+
+  const handleTypedSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!typedCommand.trim()) return;
+    processCommand(typedCommand.trim(), 96);
+    setTypedCommand("");
   };
 
   const handleSpeakDebtBill = (rem: UdhaarReminder) => {
@@ -580,31 +586,27 @@ export default function VoiceMunshiApp() {
     };
   }, []);
 
-  const totalIncome = transactions
-    .filter((t) => t.type === "sale")
-    .reduce((acc, t) => acc + t.amount, 0);
-  const totalExpense = transactions
-    .filter((t) => t.type !== "sale")
-    .reduce((acc, t) => acc + t.amount, 0);
-  const totalProfit = transactions
-    .filter((t) => t.type === "sale")
-    .reduce((acc, t) => acc + t.profit, 0);
-
   const visibleTransactions =
     activeTab === "all" || activeTab === "education"
       ? transactions
       : transactions.filter((t) => t.category === activeTab);
 
+  const nextReminder = reminders[0];
+
   return (
     <div className="min-h-screen bg-[#050506] text-zinc-100 selection:bg-red-600 selection:text-white">
-      <div className="mx-auto flex min-h-screen max-w-md flex-col bg-[#09090B] pb-36 sm:border-x sm:border-zinc-800/80 sm:shadow-[0_0_80px_rgba(220,38,38,0.12)]">
-        {/* Top Command Header */}
+      <div className="mx-auto flex min-h-screen max-w-md flex-col bg-[#09090B] pb-44 sm:border-x sm:border-zinc-800/80 sm:shadow-[0_0_80px_rgba(220,38,38,0.12)]">
+        {/* Clean Executive Header (JSON removed, real Online/Offline status) */}
         <header className="sticky top-0 z-20 border-b border-zinc-800/90 bg-[#09090B]/95 px-4 py-3.5 backdrop-blur-md">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-red-600 to-red-800 text-white font-black text-base tracking-tight shadow-lg shadow-red-950/60 border border-red-500/40">
                 VM
-                <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#09090B] bg-emerald-500" />
+                <span
+                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#09090B] ${
+                    isOnline ? "bg-emerald-500" : "bg-amber-500"
+                  }`}
+                />
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
@@ -619,36 +621,29 @@ export default function VoiceMunshiApp() {
                     Owner Voice-Lock
                   </span>
                   <span className="text-zinc-600">•</span>
-                  <span className="inline-flex items-center gap-1 text-emerald-400/90">
-                    <HardDrive className="h-3 w-3" />
-                    {offlineSavedAt}
-                  </span>
+                  {isOnline ? (
+                    <span className="inline-flex items-center gap-1 text-emerald-400">
+                      <Wifi className="h-3 w-3" />
+                      Online Ready
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-amber-400">
+                      <WifiOff className="h-3 w-3" />
+                      Offline Vault
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={handleResetDemo}
-                className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800"
-                title="Reset Demo Data"
-              >
-                <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
-                Reset
-              </button>
-              <button
-                onClick={() => setShowJsonInspector(!showJsonInspector)}
-                className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                  showJsonInspector
-                    ? "border-red-500 bg-red-600 text-white shadow-sm shadow-red-600/30"
-                    : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-800"
-                }`}
-                title="Inspect Structured Intent JSON"
-              >
-                <Code2 className="h-3.5 w-3.5" />
-                JSON
-              </button>
-            </div>
+            <button
+              onClick={handleResetDemo}
+              className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-red-500/50 hover:bg-zinc-800"
+              title="Reset Ledger to Initial State"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-red-400" />
+              Reset
+            </button>
           </div>
 
           {/* Regional Language Switcher */}
@@ -753,7 +748,7 @@ export default function VoiceMunshiApp() {
                 {liveInterimText
                   ? `Hearing: “${liveInterimText}...”`
                   : `Mic active (${
-                      micMode === "tenglish" ? "Tenglish / English-IN" : LANGUAGE_LABELS[lang].name
+                      micMode === "tenglish" ? "Tenglish / Mixed" : LANGUAGE_LABELS[lang].name
                     }) — speak your transaction or question...`}
               </div>
             )}
@@ -805,43 +800,19 @@ export default function VoiceMunshiApp() {
             )}
           </section>
 
-          {/* Structured JSON Intent Inspector */}
-          {showJsonInspector && (
-            <section className="rounded-2xl border border-red-500/40 bg-black p-3.5 shadow-lg">
-              <div className="flex items-center justify-between mb-1.5">
-                <p className="text-xs font-bold text-red-400">
-                  In-App Chatbot NLP Intent Payload (JSON)
-                </p>
-                <span className="text-[10px] font-mono text-zinc-500">offline-synced</span>
-              </div>
-              <pre className="overflow-x-auto text-xs font-mono text-zinc-300">
-                {JSON.stringify(
-                  lastJson ?? {
-                    status: "ready",
-                    owner_voice_lock: true,
-                    local_units: ["quintal->100kg", "dozen->12pcs"],
-                    hint: "Speak into mic or tap any voice scenario below",
-                  },
-                  null,
-                  2
-                )}
-              </pre>
-            </section>
-          )}
-
-          {/* Executive Financial Metrics Grid */}
+          {/* Dynamic Financial Metrics Grid (Updates live from ledger) */}
           <section className="grid grid-cols-2 gap-2.5">
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-400">Today’s Sale</span>
+                <span className="text-xs font-semibold text-zinc-400">Total Sales</span>
                 <span className="rounded-md bg-emerald-500/10 p-1 text-emerald-400">
                   <ArrowUpRight className="h-4 w-4" />
                 </span>
               </div>
-              <p className="mt-2 text-2xl font-black tabular-nums text-white">
-                ₹{lastHighlight.income ?? totalIncome}
+              <p className="mt-2 text-2xl font-black tabular-nums text-white">₹{totalSales}</p>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                {todaySales > 0 ? `Added today: +₹${todaySales}` : "Across all sales"}
               </p>
-              <p className="mt-0.5 text-xs text-zinc-400">Cumulative: ₹{totalIncome}</p>
             </div>
 
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5">
@@ -851,16 +822,15 @@ export default function VoiceMunshiApp() {
                   <ArrowDownRight className="h-4 w-4" />
                 </span>
               </div>
-              <p className="mt-2 text-2xl font-black tabular-nums text-white">
-                ₹{lastHighlight.expense ?? totalExpense}
-              </p>
+              <p className="mt-2 text-2xl font-black tabular-nums text-white">₹{totalExpenditure}</p>
               <p className="mt-0.5 text-xs text-zinc-400">Rice rate: ₹{unitCosts.Rice || 44}/kg</p>
             </div>
 
+            {/* Dynamic Net Profit & Top Product Analysis Button */}
             <button
               onClick={handleSpeakAnalyticsSummary}
               className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5 text-left transition hover:border-emerald-500/50"
-              title="Tap to hear weekly top profit & fertilizer analysis"
+              title="Tap to hear live profit & fertilizer analysis"
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-zinc-400">Net Profit</span>
@@ -869,10 +839,10 @@ export default function VoiceMunshiApp() {
                 </span>
               </div>
               <p className="mt-2 text-2xl font-black tabular-nums text-emerald-400">
-                +₹{lastHighlight.profit ?? totalProfit}
+                +₹{totalNetProfit}
               </p>
               <p className="mt-0.5 text-xs text-zinc-300 truncate">
-                Top: {lastHighlight.topProfitItem}
+                Top: {topProductName} (+₹{topProductProfit})
               </p>
             </button>
 
@@ -882,7 +852,9 @@ export default function VoiceMunshiApp() {
                 <Bell className="h-4 w-4 text-red-500" />
               </div>
               <p className="mt-2 text-xs font-bold text-white leading-snug">
-                {lastHighlight.reminder}
+                {nextReminder
+                  ? `Collect ₹${nextReminder.amount} from ${nextReminder.person} (${nextReminder.dueWhen})`
+                  : "No pending udhaar"}
               </p>
             </div>
           </section>
@@ -1048,10 +1020,14 @@ export default function VoiceMunshiApp() {
           </section>
         </main>
 
-        {/* Anchored Crimson Voice Action Bar with Mic Mode Toggle */}
+        {/* Anchored Dynamic Bottom Action Dock (With Quick Command Input + Mic) */}
         <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-md -translate-x-1/2 border-t border-zinc-800/90 bg-[#09090B]/95 px-4 py-2.5 backdrop-blur-md">
           <div className="mb-2 flex items-center justify-between text-[11px]">
-            <span className="text-zinc-400 font-medium">Mic Input Mode:</span>
+            <span className="text-zinc-300 font-medium">
+              {isListening
+                ? `Recording (${micMode === "tenglish" ? "Tenglish" : LANGUAGE_LABELS[lang].native})...`
+                : `Active: ${LANGUAGE_LABELS[lang].name} (${micMode === "tenglish" ? "Mixed" : "Native"})`}
+            </span>
             <div className="flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
               <button
                 onClick={() => setMicMode("tenglish")}
@@ -1072,9 +1048,27 @@ export default function VoiceMunshiApp() {
             </div>
           </div>
 
+          {/* Direct Text Command Fallback Bar */}
+          <form onSubmit={handleTypedSubmit} className="mb-2 flex items-center gap-1.5">
+            <input
+              type="text"
+              value={typedCommand}
+              onChange={(e) => setTypedCommand(e.target.value)}
+              placeholder={`Type in ${LANGUAGE_LABELS[lang].name} or Tenglish (e.g. sold 5 kg rice for 300)...`}
+              className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-red-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="rounded-xl border border-zinc-700 bg-zinc-800 p-2 text-zinc-200 hover:border-red-500 hover:bg-red-600 hover:text-white transition"
+              title="Send Command"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          </form>
+
           <button
             onClick={toggleMicrophone}
-            className={`flex w-full items-center justify-center gap-2.5 rounded-2xl py-3.5 text-base font-extrabold text-white shadow-xl transition ${
+            className={`flex w-full items-center justify-center gap-2.5 rounded-2xl py-3 text-base font-extrabold text-white shadow-xl transition ${
               isListening
                 ? "animate-pulse bg-red-500 shadow-red-600/40"
                 : "bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 shadow-red-950/80 active:scale-[0.99]"
