@@ -200,21 +200,28 @@ export function normalizeMixedLanguage(rawInput: string): string {
   text = text.replace(/(?:kilos?|kgs?|కిలోల?|కిలో|किलो|கிலோ)/gi, "kg");
   text = text.replace(/(?:rupees|rs\.?|రూపాయలు|రూపాయల|रुपये|रुपए|ரூபாய்)/gi, "rupees");
 
-  text = text.replace(/(?:konnanu|kharida|vanginen|purchased|bought|కొన్నాను|కొనుగోలు|खरीदा|खरीदे|வாங்கினேன்)/gi, "bought");
-  text = text.replace(/(?:ammanu|becha|vitren|sold|అమ్మాను|అమ్మకం|बेचा|बेचे|விற்றேன்)/gi, "sold");
-  text = text.replace(/(?:bakaya|udhaar|baaki|appu|kadan|బాకీ|అప్పు|उधार|बाकी|பாக்கி|கடன்)/gi, "udhaar");
+  // Flexible action variations (handles speech-to-text truncations like konna/konnanu, amma/ammanu)
+  text = text.replace(/(?:konnanu|konna|kharida|kharid|vanginen|vangi|purchased|buy|bought|కొన్నాను|కొన్నా|కొనుగోలు|खरीदा|खरीदे|வாங்கினேன்)/gi, "bought");
+  text = text.replace(/(?:ammanu|amma|ammi|becha|bech|vitren|vittu|sell|sold|అమ్మాను|అమ్మా|అమ్మకం|बेचा|बेचे|விற்றேன்)/gi, "sold");
+  text = text.replace(/(?:bakaya|udhaar|udhar|baaki|baki|appu|kadan|credit|owe|owes|pending|బాకీ|అప్పు|उधार|बाकी|பாக்கி|கடன்)/gi, "udhaar");
 
+  // Items
   text = text.replace(/(?:biyyam|chawal|arisi|బియ్యం|चावल|அரிசி)/gi, "rice");
   text = text.replace(/(?:tamata|thakkali|టమోటా|టమాటా|टमाटर|தக்காளி)/gi, "tomato");
   text = text.replace(/(?:ullipaya|pyaz|vengayam|ఉల్లిపాయ|प्याज|வெங்காயம்)/gi, "onion");
   text = text.replace(/(?:bangaladumpa|aloo|urulaikizhangu|బంగాళాదుంప|आलू|உருளைக்கிழங்கு)/gi, "potato");
   text = text.replace(/(?:eruvu|khad|uram|ఎరువు|ఎరువులు|खाद|உரம்)/gi, "fertilizer");
   text = text.replace(/(?:kuragayalu|sabzi|vegetables|కూరగాయలు|सब्जी|सब्जियां|காய்கறிகள்)/gi, "vegetables");
+  text = text.replace(/(?:coolie|labour|labor|workers|కూలీ|మనుషులు|मजदूर|வேலையாட்கள்)/gi, "labour");
 
+  // Time & analytics keywords
   text = text.replace(/(?:repu|kal|nalai|రేపు|कल|நாளை)/gi, "tomorrow");
-  text = text.replace(/(?:labham|munafa|laabam|లాభం|मुनाफा|लाभ|லாபம்)/gi, "profit");
-  text = text.replace(/(?:mudatha|leaf curl|ముడత|मुड़ने|சுருட்டல்)/gi, "curl");
-  text = text.replace(/(?:nilva|store|నిల్వ|बचाने|சேமிக்கும்)/gi, "store");
+  text = text.replace(/(?:ee roju|eeroju|aaj|indru|ఈరోజు|ఈ రోజు|आज|இன்று)/gi, "today");
+  text = text.replace(/(?:labham|munafa|laabam|earnings|income|లాభం|ఆదాయం|मुनाफा|लाभ|லாபம்)/gi, "profit");
+  text = text.replace(/(?:kharchu|expense|expenditure|spend|spent|ఖర్చు|खर्च|செலவு)/gi, "expense");
+  text = text.replace(/(?:entha|how much|kitna|evvalavu|ఎంత|कितना|எவ்வளவு)/gi, "howmuch");
+  text = text.replace(/(?:mudatha|leaf curl|disease|problem|ముడత|తెగులు|मुड़ने|சுருட்டல்)/gi, "curl");
+  text = text.replace(/(?:nilva|store|spoil|fresh|నిల్వ|बचाने|சேமிக்கும்)/gi, "store");
 
   return text;
 }
@@ -244,7 +251,7 @@ export function parseVoiceCommand(
 
     if (qtyMatch || allNums.length > 0) {
       const qty = qtyMatch ? Number(qtyMatch[1]) : 50;
-      const cost = allNums.find((n) => n !== qty && n >= 10) ?? 2200;
+      const cost = allNums.find((n) => n !== qty && n >= 10) ?? qty * activeUnitCost;
       activeUnitCost = qty > 0 ? Math.round((cost / qty) * 100) / 100 : activeUnitCost;
       actions.push("log_purchase");
       json.purchase = { item, quantityKg: qty, amount: cost, unitCost: activeUnitCost };
@@ -261,7 +268,7 @@ export function parseVoiceCommand(
 
     if (qtyMatch || allNums.length > 0) {
       const qty = qtyMatch ? Number(qtyMatch[1]) : 10;
-      const revenue = allNums.find((n) => n !== qty && n >= 10) ?? 520;
+      const revenue = allNums.find((n) => n !== qty && n >= 10) ?? Math.round(qty * (activeUnitCost + 8));
       const cogs = qty * activeUnitCost;
       const profit = Math.round(revenue - cogs);
       actions.push("log_sale");
@@ -269,15 +276,15 @@ export function parseVoiceCommand(
     }
   }
 
-  // 3. Udhaar Reminder Detection
-  const reminderMatch = normalized.match(
+  // 3. Udhaar / Credit Reminder or Inquiry
+  const reminderNumberMatch = normalized.match(
     /(?:collect|udhaar|remind.*?)\s+(\d[\d,]*)\s*(?:rupees)?\s*(?:from\s+)?([a-z\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF]+)?/i
   );
-  if (reminderMatch || normalized.includes("udhaar")) {
-    const remAmount = reminderMatch ? Number(reminderMatch[1].replace(/,/g, "")) : 300;
-    const rawName = reminderMatch?.[2] || "";
+  if (reminderNumberMatch) {
+    const remAmount = Number(reminderNumberMatch[1].replace(/,/g, ""));
+    const rawName = reminderNumberMatch[2] || "";
     const person =
-      rawName && !["tomorrow", "today", "rupees", "udhaar"].includes(rawName.toLowerCase())
+      rawName && !["tomorrow", "today", "rupees", "udhaar", "howmuch"].includes(rawName.toLowerCase())
         ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
         : "Ramesh";
     actions.push("set_reminder");
@@ -286,37 +293,72 @@ export function parseVoiceCommand(
       amount: remAmount,
       dueWhen: normalized.includes("tomorrow") ? "Tomorrow" : "Soon",
     };
-  }
-
-  // 4. Analytics Query Detection
-  if (
-    normalized.includes("profit") ||
-    normalized.includes("best") ||
-    normalized.includes("top") ||
-    normalized.includes("fertilizer") ||
-    normalized.includes("season") ||
-    normalized.includes("last week")
+  } else if (
+    normalized.includes("udhaar") ||
+    normalized.includes("ramesh") ||
+    normalized.includes("lakshmi") ||
+    normalized.includes("customer")
   ) {
     actions.push("query_analytics");
-    json.analyticsQuery = normalized.includes("fertilizer") ? "fertilizer_compare" : "top_profit";
+    json.analyticsQuery = "summary";
+    return {
+      json,
+      reply: {
+        te: "మీకు రావాల్సిన బాకీ వివరాలు: రమేష్ నుండి ₹300 (రేపు) మరియు లక్ష్మి నుండి ₹450 (శుక్రవారం) రావాలి — మొత్తం ₹750 బాకీ ఉంది.",
+        hi: "आपका कुल बकाया ₹750 है: रमेश से ₹300 (कल) और लक्ष्मी से ₹450 (शुक्रवार) लेने हैं।",
+        ta: "உங்களுக்கு வரவேண்டிய மொத்த பாக்கி ₹750: ரமேஷிடம் ₹300 (நாளை) மற்றும் லட்சுமியிடம் ₹450 (வெள்ளிக்கிழமை) வரவேண்டியுள்ளது.",
+      },
+    };
   }
 
-  // 5. Educational Video Query Detection
+  // 4. Educational Video Query Detection (checked before generic analytics so crop/storage questions always open video)
   if (
-    normalized.includes("why") ||
-    normalized.includes("how") ||
     normalized.includes("curl") ||
     normalized.includes("twisted") ||
     normalized.includes("store") ||
     normalized.includes("spoil") ||
     normalized.includes("vegetables") ||
-    normalized.includes("video")
+    normalized.includes("tomato") ||
+    normalized.includes("video") ||
+    normalized.includes("why") ||
+    normalized.includes("how")
   ) {
     actions.push("search_video");
     json.videoQuery = normalized;
+    return {
+      json,
+      reply: {
+        te: "మీ ప్రశ్నకు సంబంధించిన వ్యవసాయ & నిల్వ వీడియో మరియు రెండు లైన్ల సారాంశం స్క్రీన్‌పై చూపబడింది.",
+        hi: "आपके सवाल से जुड़ा कृषि और भंडारण वीडियो तथा दो लाइन का सारांश स्क्रीन पर दिखाया गया है।",
+        ta: "உங்கள் கேள்விக்கான விவசாயம் மற்றும் சேமிப்பு வீடியோ மற்றும் இரண்டு வரி சுருக்கம் திரையில் காட்டப்பட்டுள்ளது.",
+      },
+    };
   }
 
+  // 5. Log Purchase / Sale / Reminder Confirmation Reply
   if (json.purchase || json.sale || json.reminder) {
+    if (json.purchase && !json.sale && !json.reminder) {
+      return {
+        json,
+        reply: {
+          te: `${json.purchase.quantityKg} కిలోల ${json.purchase.item} ₹${json.purchase.amount} ఖర్చుతో (కిలో ₹${json.purchase.unitCost}) ఖాతాలో నమోదు చేయబడింది.`,
+          hi: `${json.purchase.quantityKg} किलो ${json.purchase.item} ₹${json.purchase.amount} के खर्च (₹${json.purchase.unitCost}/किलो) के साथ दर्ज कर लिया गया है।`,
+          ta: `${json.purchase.quantityKg} கிலோ ${json.purchase.item} ₹${json.purchase.amount} செலவில் (கிலோ ₹${json.purchase.unitCost}) கணக்கில் சேர்க்கப்பட்டுள்ளது.`,
+        },
+      };
+    }
+
+    if (json.sale && !json.purchase && !json.reminder) {
+      return {
+        json,
+        reply: {
+          te: `${json.sale.quantityKg} కిలోల ${json.sale.item} ₹${json.sale.amount} కు అమ్మకం నమోదైంది. ఈ అమ్మకంపై మీకు ₹${json.sale.profit} లాభం వచ్చింది.`,
+          hi: `${json.sale.quantityKg} किलो ${json.sale.item} ₹${json.sale.amount} में बिक्री दर्ज हो गई है। इस पर आपको ₹${json.sale.profit} का लाभ हुआ है।`,
+          ta: `${json.sale.quantityKg} கிலோ ${json.sale.item} ₹${json.sale.amount} க்கு விற்பனை பதிவானது. இதில் உங்களுக்கு ₹${json.sale.profit} லாபம் கிடைத்துள்ளது.`,
+        },
+      };
+    }
+
     const profitVal = json.sale?.profit ?? 80;
     const remPerson = json.reminder?.person ?? "Ramesh";
     const remAmt = json.reminder?.amount ?? 300;
@@ -324,42 +366,80 @@ export function parseVoiceCommand(
     return {
       json,
       reply: {
-        te: `మీకు ${profitVal} రూపాయల లాభం వచ్చింది. అలాగే రేపు ${remPerson} నుండి ${remAmt} రూపాయలు వసూలు చేయాలని రిమైండర్ జోడించబడింది.`,
-        hi: `इस बिक्री पर आपको ${profitVal} रुपये का लाभ हुआ है। साथ ही कल ${remPerson} से ${remAmt} रुपये लेने का रिमाइंडर जोड़ दिया गया है।`,
-        ta: `உங்களுக்கு ${profitVal} ரூபாய் லாபம் கிடைத்துள்ளது. மேலும் நாளை ${remPerson} இடமிருந்து ${remAmt} ரூபாய் வசூலிக்க நினைவூட்டல் சேர்க்கப்பட்டுள்ளது.`,
+        te: `మీకు ₹${profitVal} లాభం వచ్చింది. అలాగే రేపు ${remPerson} నుండి ₹${remAmt} వసూలు చేయాలని రిమైండర్ జోడించబడింది.`,
+        hi: `इस बिक्री पर आपको ₹${profitVal} का लाभ हुआ है। साथ ही कल ${remPerson} से ₹${remAmt} लेने का रिमाइंडर जोड़ दिया गया है।`,
+        ta: `உங்களுக்கு ₹${profitVal} லாபம் கிடைத்துள்ளது. மேலும் நாளை ${remPerson} இடமிருந்து ₹${remAmt} வசூலிக்க நினைவூட்டல் சேர்க்கப்பட்டுள்ளது.`,
       },
     };
   }
 
-  if (json.analyticsQuery) {
+  // 6. Specific Analytics / Profit / Fertilizer / Expense / Labour / Rate Questions
+  if (normalized.includes("fertilizer") || normalized.includes("season")) {
+    actions.push("query_analytics");
+    json.analyticsQuery = "fertilizer_compare";
     return {
       json,
       reply: {
-        te: "గత వారం మీకు బియ్యం (Rice) అత్యధికంగా 640 రూపాయల లాభాన్ని ఇచ్చింది. అలాగే గత సీజన్‌తో పోలిస్తే ఈ సీజన్‌లో ఎరువులపై 400 రూపాయలు తక్కువ ఖర్చు చేశారు.",
-        hi: "पिछले हफ्ते चावल से आपको सबसे ज्यादा 640 रुपये का मुनाफा हुआ। इसके अलावा पिछले सीजन की तुलना में इस सीजन में आपने खाद पर 400 रुपये कम खर्च किए हैं।",
-        ta: "கடந்த வாரம் அரிசி விற்பனையில் அதிகபட்சமாக 640 ரூபாய் லாபம் கிடைத்தது. மேலும் கடந்த பருவத்தை விட இந்த பருவத்தில் உரத்திற்கு 400 ரூபாய் குறைவாக செலவிட்டுள்ளீர்கள்.",
+        te: "గత సీజన్‌తో పోలిస్తే ఈ సీజన్‌లో మీరు ఎరువులపై ₹400 తక్కువ ఖర్చు చేశారు (ప్రస్తుత ఖర్చు ₹1,400).",
+        hi: "पिछले सीज़न की तुलना में इस सीज़न में आपने खाद पर ₹400 कम खर्च किए हैं (वर्तमान खर्च ₹1,400)।",
+        ta: "கடந்த பருவத்தை விட இந்த பருவத்தில் உரத்திற்கு ₹400 குறைவாக செலவிட்டுள்ளீர்கள் (தற்போதைய செலவு ₹1,400).",
       },
     };
   }
 
-  if (json.videoQuery) {
+  if (normalized.includes("labour")) {
+    actions.push("query_analytics");
+    json.analyticsQuery = "summary";
     return {
       json,
       reply: {
-        te: "మీ ప్రశ్నకు సంబంధించిన చిన్న వీడియో మరియు రెండు లైన్ల సారాంశం స్క్రీన్‌పై చూపబడింది.",
-        hi: "आपके सवाल से जुड़ा छोटा वीडियो और दो लाइन का सारांश स्क्रीन पर दिखाया गया है।",
-        ta: "உங்கள் கேள்விக்கான குறுகிய வீடியோ மற்றும் இரண்டு வரி சுருக்கம் திரையில் காட்டப்பட்டுள்ளது.",
+        te: "రెండు రోజుల క్రితం పొలం కోత పనుల కోసం ఇద్దరు కూలీలకు ₹800 చెల్లించబడింది.",
+        hi: "दो दिन पहले फसल कटाई के लिए 2 मज़दूरों को ₹800 का भुगतान किया गया है।",
+        ta: "இரண்டு நாட்களுக்கு முன்பு அறுவடைப் பணிக்காக 2 வேலையாட்களுக்கு ₹800 வழங்கப்பட்டுள்ளது.",
       },
     };
   }
 
+  if (
+    normalized.includes("profit") ||
+    normalized.includes("best") ||
+    normalized.includes("top") ||
+    normalized.includes("last week")
+  ) {
+    actions.push("query_analytics");
+    json.analyticsQuery = "top_profit";
+    return {
+      json,
+      reply: {
+        te: "గత వారం మీకు బియ్యం (Rice) అత్యధికంగా ₹640 లాభాన్ని ఇచ్చింది. ఈరోజు అమ్మకాలపై ₹80 నికర లాభం ఉంది.",
+        hi: "पिछले हफ्ते चावल से आपको सबसे ज्यादा ₹640 का मुनाफा हुआ। आज की बिक्री पर ₹80 का शुद्ध लाभ है।",
+        ta: "கடந்த வாரம் அரிசி விற்பனையில் அதிகபட்சமாக ₹640 லாபம் கிடைத்தது. இன்றைய விற்பனையில் ₹80 நிகர லாபம் உள்ளது.",
+      },
+    };
+  }
+
+  if (normalized.includes("expense")) {
+    actions.push("query_analytics");
+    json.analyticsQuery = "summary";
+    return {
+      json,
+      reply: {
+        te: "మీ ప్రస్తుత కొనుగోలు మరియు ఖర్చు వివరాలు: బియ్యం ₹2,200, ఎరువులు ₹1,400 మరియు కూలీ ఖర్చు ₹800 నమోదయ్యాయి.",
+        hi: "आपके प्रमुख खर्च: चावल ₹2,200, खाद ₹1,400 और मज़दूरी ₹800 दर्ज किए गए हैं।",
+        ta: "உங்கள் முக்கிய செலவுகள்: அரிசி ₹2,200, உரம் ₹1,400 மற்றும் கூலி ₹800 பதிவாகியுள்ளன.",
+      },
+    };
+  }
+
+  // 7. Smart Conversational Summary for Any Other Spoken Question
   actions.push("query_analytics");
+  json.analyticsQuery = "summary";
   return {
     json,
     reply: {
-      te: "నమోదు చేయబడింది. మీ ప్రస్తుత లాభం మరియు బాకీ వివరాలు అప్‌డేట్ చేయబడ్డాయి.",
-      hi: "जानकारी दर्ज कर ली गई है। आपका लाभ और बकाया विवरण अपडेट हो गया है।",
-      ta: "பதிவு செய்யப்பட்டது. உங்கள் லாபம் மற்றும் பாக்கி விவரங்கள் புதுப்பிக்கப்பட்டுள்ளன.",
+      te: `మీ ఖాతా సారాంశం: ఈరోజు అమ్మకం ₹520, బియ్యం ధర కిలో ₹${activeUnitCost}, మరియు రమేష్, లక్ష్మి నుండి మొత్తం ₹750 బాకీ రావాలి. మీరు ఏదైనా కొనుగోలు, అమ్మకం లేదా పంట ప్రశ్న అడగవచ్చు.`,
+      hi: `आपके खाते का सारांश: आज की बिक्री ₹520, चावल का भाव ₹${activeUnitCost} प्रति किलो, और रमेश व लक्ष्मी से कुल ₹750 बकाया लेना है। आप कोई भी खरीद, बिक्री या खेती का सवाल पूछ सकते हैं।`,
+      ta: `உங்கள் கணக்கு சுருக்கம்: இன்றைய விற்பனை ₹520, அரிசி விலை கிலோ ₹${activeUnitCost}, மற்றும் ரமேஷ், லட்சுமியிடம் மொத்தம் ₹750 பாக்கி வரவேண்டியுள்ளது. நீங்கள் வாங்கியது, விற்றது அல்லது பயிர் கேள்விகளைக் கேட்கலாம்.`,
     },
   };
 }
