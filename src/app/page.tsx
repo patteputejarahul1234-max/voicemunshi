@@ -76,6 +76,7 @@ const STORAGE_KEY = "voicemunshi_khata_v2";
 
 export default function VoiceMunshiApp() {
   const [lang, setLang] = useState<Language>("te");
+  const [micMode, setMicMode] = useState<"native" | "tenglish">("tenglish");
   const [activeTab, setActiveTab] = useState<"all" | "retail" | "labour" | "farming" | "education">("all");
   const [isListening, setIsListening] = useState(false);
   const [liveInterimText, setLiveInterimText] = useState("");
@@ -111,10 +112,8 @@ export default function VoiceMunshiApp() {
   const [billToast, setBillToast] = useState<string | null>(null);
 
   const recognitionRef = useRef<any>(null);
-  const finalTranscriptRef = useRef<string>("");
   const hasHydratedRef = useRef(false);
 
-  // Hydrate offline data from localStorage on mount
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
@@ -145,7 +144,6 @@ export default function VoiceMunshiApp() {
     }
   }, []);
 
-  // Persist offline data to localStorage whenever khata state changes
   useEffect(() => {
     if (!hasHydratedRef.current || typeof window === "undefined") return;
     try {
@@ -195,7 +193,7 @@ export default function VoiceMunshiApp() {
       osc.start();
       osc.stop(ctx.currentTime + 0.5);
     } catch {
-      // Ignore audio context block if not yet interacted
+      // Ignore audio context block
     }
   };
 
@@ -231,7 +229,6 @@ export default function VoiceMunshiApp() {
     speakText(welcome, newLang);
   };
 
-  // Normalize local units (quintal -> 100 kg, dozen -> 12 units) before NLP parsing
   const normalizeLocalUnits = (rawText: string): { normalized: string; unitNote?: string } => {
     let normalized = rawText;
     let unitNote: string | undefined;
@@ -322,14 +319,12 @@ export default function VoiceMunshiApp() {
     setPendingConfirmation(null);
     setMicStatusError(null);
 
-    // 1. Personal Voice-Profile Security Check (Owner Voice-Lock)
     if (!isOwnerVerified) {
       simulateUnauthorizedSpeaker();
       return;
     }
     setSpeakerBlockedAlert(false);
 
-    // 2. <70% Background Noise Confidence Threshold
     if (simulatedConfidence < 70) {
       setNoiseAlert(true);
       playSoftBell();
@@ -345,7 +340,6 @@ export default function VoiceMunshiApp() {
 
     setNoiseAlert(false);
 
-    // 3. Ambiguous / Uncertain Stock Data Check (e.g., "15 or 50 kilos")
     if (
       !skipAmbiguityCheck &&
       /(15\s*or\s*50|50\s*or\s*15|uncertain|maybe\s*50)/i.test(spokenText)
@@ -354,7 +348,6 @@ export default function VoiceMunshiApp() {
       return;
     }
 
-    // 4. Local Unit Normalization (quintal -> kg, dozen -> units)
     const { normalized, unitNote } = normalizeLocalUnits(spokenText);
     const { json, reply } = parseVoiceCommand(normalized, unitCosts);
     setLastJson(json);
@@ -451,7 +444,6 @@ export default function VoiceMunshiApp() {
     speakText(chosenReply, lang);
   };
 
-  // Process 2: Interactive Top Product & Seasonal Fertilizer Audio Analysis
   const handleSpeakAnalyticsSummary = () => {
     const analyticsMsg: Record<Language, string> = {
       te: "గత వారం మీకు అత్యధిక లాభం తెచ్చిన వస్తువు బియ్యం — దీనిపై ₹640 లాభం వచ్చింది. అలాగే గత సీజన్‌తో పోలిస్తే ఈ సీజన్‌లో ఎరువుల ఖర్చు ₹400 తగ్గింది.",
@@ -465,7 +457,6 @@ export default function VoiceMunshiApp() {
   const toggleMicrophone = () => {
     if (typeof window === "undefined") return;
 
-    // Release audio focus from TTS before opening the microphone
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       setIsSpeaking(false);
@@ -476,7 +467,7 @@ export default function VoiceMunshiApp() {
 
     if (!SpeechRecognition) {
       setMicStatusError(
-        "Live speech recognition is not supported in this browser. Please open in Google Chrome or tap any voice scenario below."
+        "Live speech recognition requires Google Chrome or Edge. Please open this link in Chrome."
       );
       return;
     }
@@ -489,11 +480,11 @@ export default function VoiceMunshiApp() {
 
     setMicStatusError(null);
     setLiveInterimText("");
-    finalTranscriptRef.current = "";
 
     try {
       const recognition = new SpeechRecognition();
-      recognition.lang = LANGUAGE_LABELS[lang].ttsCode;
+      // en-IN captures Tenglish/Hinglish/Tanglish & numbers accurately; native mode uses te-IN/hi-IN/ta-IN
+      recognition.lang = micMode === "tenglish" ? "en-IN" : LANGUAGE_LABELS[lang].ttsCode;
       recognition.continuous = false;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
@@ -506,7 +497,7 @@ export default function VoiceMunshiApp() {
       recognition.onresult = (event: any) => {
         let interim = "";
         let finalText = "";
-        let bestConf = 92;
+        let bestConf = 93;
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const res = event.results[i];
@@ -525,7 +516,6 @@ export default function VoiceMunshiApp() {
         }
 
         if (finalText.trim()) {
-          finalTranscriptRef.current = finalText.trim();
           setLiveInterimText("");
           processCommand(finalText.trim(), bestConf);
         }
@@ -536,20 +526,18 @@ export default function VoiceMunshiApp() {
         const errCode = event?.error || "unknown";
         if (errCode === "not-allowed" || errCode === "service-not-allowed") {
           setMicStatusError(
-            "Microphone permission blocked. Tap the lock/site-settings icon in Chrome's address bar and Allow Microphone."
+            "Microphone blocked. Click the lock/tune icon next to voicemunshi.vercel.app and Allow Microphone."
           );
         } else if (errCode === "no-speech") {
           setMicStatusError(
-            "No speech detected. Tap the red mic button and speak immediately close to your phone."
+            "No voice heard. Tap Tap & Speak and speak immediately into the mic."
           );
         } else if (errCode === "network") {
           setMicStatusError(
-            "Chrome speech service needs an active internet connection. Check mobile data/Wi-Fi or use the Evaluator Scenarios below."
+            "Speech service needs active internet. Check connection or tap a scenario below."
           );
         } else if (errCode !== "aborted") {
-          setMicStatusError(
-            `Mic status (${errCode}). Tap Speak again or test with the Evaluator Scenarios below.`
-          );
+          setMicStatusError(`Mic error (${errCode}). Tap Speak again to retry.`);
         }
       };
 
@@ -562,9 +550,7 @@ export default function VoiceMunshiApp() {
       recognition.start();
     } catch {
       setIsListening(false);
-      setMicStatusError(
-        "Could not start microphone. Ensure you are on HTTPS (voicemunshi.vercel.app) and allow mic access."
-      );
+      setMicStatusError("Could not start microphone. Please allow mic permission in Chrome.");
     }
   };
 
@@ -588,7 +574,7 @@ export default function VoiceMunshiApp() {
         try {
           recognitionRef.current.stop();
         } catch {
-          // Ignore cleanup stop error
+          // Ignore cleanup stop
         }
       }
     };
@@ -611,7 +597,7 @@ export default function VoiceMunshiApp() {
 
   return (
     <div className="min-h-screen bg-[#050506] text-zinc-100 selection:bg-red-600 selection:text-white">
-      <div className="mx-auto flex min-h-screen max-w-md flex-col bg-[#09090B] pb-32 sm:border-x sm:border-zinc-800/80 sm:shadow-[0_0_80px_rgba(220,38,38,0.12)]">
+      <div className="mx-auto flex min-h-screen max-w-md flex-col bg-[#09090B] pb-36 sm:border-x sm:border-zinc-800/80 sm:shadow-[0_0_80px_rgba(220,38,38,0.12)]">
         {/* Top Command Header */}
         <header className="sticky top-0 z-20 border-b border-zinc-800/90 bg-[#09090B]/95 px-4 py-3.5 backdrop-blur-md">
           <div className="flex items-center justify-between">
@@ -762,16 +748,16 @@ export default function VoiceMunshiApp() {
               </div>
             </div>
 
-            {/* Live Interim Speech Stream While User Is Speaking */}
             {isListening && (
               <div className="mb-2.5 rounded-xl border border-red-500/50 bg-red-950/30 px-3 py-2 text-xs font-medium text-red-200">
                 {liveInterimText
                   ? `Hearing: “${liveInterimText}...”`
-                  : `Mic active (${LANGUAGE_LABELS[lang].name}) — say your purchase, sale, or question...`}
+                  : `Mic active (${
+                      micMode === "tenglish" ? "Tenglish / English-IN" : LANGUAGE_LABELS[lang].name
+                    }) — speak your transaction or question...`}
               </div>
             )}
 
-            {/* Clear Mic Permission / Network Guidance Banner */}
             {micStatusError && (
               <div className="mb-2.5 flex items-start gap-2 rounded-xl border border-amber-500/50 bg-amber-950/40 p-2.5 text-xs text-amber-200">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
@@ -799,7 +785,6 @@ export default function VoiceMunshiApp() {
               <p className="text-[15px] font-semibold leading-relaxed text-white">{botReply}</p>
             )}
 
-            {/* Prominent Single-Touch Green 'Yes' & Red 'No' Confirmation Buttons */}
             {pendingConfirmation && (
               <div className="mt-3.5 grid grid-cols-2 gap-2.5 pt-3 border-t border-zinc-800">
                 <button
@@ -835,7 +820,7 @@ export default function VoiceMunshiApp() {
                     status: "ready",
                     owner_voice_lock: true,
                     local_units: ["quintal->100kg", "dozen->12pcs"],
-                    hint: "Tap any voice trigger below or speak into mic",
+                    hint: "Speak into mic or tap any voice scenario below",
                   },
                   null,
                   2
@@ -872,7 +857,6 @@ export default function VoiceMunshiApp() {
               <p className="mt-0.5 text-xs text-zinc-400">Rice rate: ₹{unitCosts.Rice || 44}/kg</p>
             </div>
 
-            {/* Process 2 Interactive Most Lucrative Product Button */}
             <button
               onClick={handleSpeakAnalyticsSummary}
               className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5 text-left transition hover:border-emerald-500/50"
@@ -1021,7 +1005,6 @@ export default function VoiceMunshiApp() {
               <h3 className="text-sm font-bold text-white">Evaluator Voice Scenarios</h3>
             </div>
 
-            {/* 3 Edge-Case Guard Buttons */}
             <div className="mb-3 grid grid-cols-3 gap-1.5">
               <button
                 onClick={() => processCommand("50 kg rice konnanu for 2200 rupees", 58)}
@@ -1065,8 +1048,30 @@ export default function VoiceMunshiApp() {
           </section>
         </main>
 
-        {/* Anchored Crimson Voice Action Bar */}
-        <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-md -translate-x-1/2 border-t border-zinc-800/90 bg-[#09090B]/95 px-4 py-3 backdrop-blur-md">
+        {/* Anchored Crimson Voice Action Bar with Mic Mode Toggle */}
+        <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-md -translate-x-1/2 border-t border-zinc-800/90 bg-[#09090B]/95 px-4 py-2.5 backdrop-blur-md">
+          <div className="mb-2 flex items-center justify-between text-[11px]">
+            <span className="text-zinc-400 font-medium">Mic Input Mode:</span>
+            <div className="flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+              <button
+                onClick={() => setMicMode("tenglish")}
+                className={`rounded-md px-2 py-0.5 font-bold transition ${
+                  micMode === "tenglish" ? "bg-red-600 text-white" : "text-zinc-400"
+                }`}
+              >
+                Tenglish / Mixed
+              </button>
+              <button
+                onClick={() => setMicMode("native")}
+                className={`rounded-md px-2 py-0.5 font-bold transition ${
+                  micMode === "native" ? "bg-red-600 text-white" : "text-zinc-400"
+                }`}
+              >
+                Pure {LANGUAGE_LABELS[lang].native}
+              </button>
+            </div>
+          </div>
+
           <button
             onClick={toggleMicrophone}
             className={`flex w-full items-center justify-center gap-2.5 rounded-2xl py-3.5 text-base font-extrabold text-white shadow-xl transition ${
