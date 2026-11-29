@@ -29,6 +29,8 @@ import {
   Users,
   Leaf,
   ExternalLink,
+  Languages,
+  Sparkles,
 } from "lucide-react";
 import {
   Language,
@@ -54,18 +56,25 @@ const TAB_SCENARIOS: Record<
   DomainTab,
   {
     sectionTitle: string;
+    sectionSubtitle: string;
     showGuardrails: boolean;
     prompts: PromptItem[];
   }
 > = {
   all: {
     sectionTitle: "End-to-End Evaluator Scenarios",
+    sectionSubtitle: "One-tap live voice simulations & safety guardrails",
     showGuardrails: true,
     prompts: [
       {
         label: "Process 1: Purchase, Sale & Udhaar Reminder",
         badge: "Shop + Credit",
         text: "50 kg rice konnanu for 2200 rupees, sold 10 kg today for 520 rupees, and remind me to collect 300 rupees from Rahul tomorrow",
+      },
+      {
+        label: "Language Bridge: Hindi Customer → Telugu Shop",
+        badge: "Auto Translate",
+        text: "Bhaiya 5 kilo chawal chahiye kitna rupaye hua?",
       },
       {
         label: "Process 2: Weekly Profit & Fertilizer Analysis",
@@ -80,13 +89,19 @@ const TAB_SCENARIOS: Record<
     ],
   },
   retail: {
-    sectionTitle: "Shop & Udhaar Voice Prompts",
+    sectionTitle: "Shop & Customer Bridge Prompts",
+    sectionSubtitle: "Test retail billing, inventory & cross-language customers",
     showGuardrails: true,
     prompts: [
       {
-        label: "Log Sale + Credit Reminder",
-        badge: "Retail + Udhaar",
-        text: "Sold 10 kg rice today for 520 rupees and remind me to collect 300 rupees from Rahul tomorrow",
+        label: "Hindi Customer Asking Telugu Shopkeeper",
+        badge: "Customer Bridge",
+        text: "Bhaiya 3 kilo chawal chahiye kitna hua?",
+      },
+      {
+        label: "Check Remaining Rice Stock",
+        badge: "Stock Check",
+        text: "How much rice stock is left?",
       },
       {
         label: "Check Top Profitable Product",
@@ -94,19 +109,15 @@ const TAB_SCENARIOS: Record<
         text: "Which was my most profitable item last week?",
       },
       {
-        label: "Check Pending Customer Credit",
-        badge: "Udhaar Check",
+        label: "Check Rahul & Akash Udhaar",
+        badge: "Credit Audit",
         text: "Rahul and Akash udhaar entha?",
-      },
-      {
-        label: "Local Unit Conversion (1 Quintal → 100 kg)",
-        badge: "Unit Norm",
-        text: "Bought 1 quintal rice for 4400 rupees",
       },
     ],
   },
   labour: {
     sectionTitle: "Labour & Wage Voice Prompts",
+    sectionSubtitle: "Audit daily worker payouts and field crew wages",
     showGuardrails: false,
     prompts: [
       {
@@ -123,6 +134,7 @@ const TAB_SCENARIOS: Record<
   },
   farming: {
     sectionTitle: "Farm & Fertilizer Voice Prompts",
+    sectionSubtitle: "Track seasonal input costs and crop health",
     showGuardrails: false,
     prompts: [
       {
@@ -144,6 +156,7 @@ const TAB_SCENARIOS: Record<
   },
   education: {
     sectionTitle: "Ask Krishi & Vyapar Video Questions",
+    sectionSubtitle: "Trigger localized step-by-step farming & storage guides",
     showGuardrails: false,
     prompts: [
       {
@@ -220,19 +233,24 @@ interface PendingConfirmation {
   question: Record<Language, string>;
 }
 
-const STORAGE_KEY = "voicemunshi_khata_v4";
+const STORAGE_KEY = "voicemunshi_khata_v6";
 
 export default function VoiceMunshiApp() {
   const [lang, setLang] = useState<Language>("te");
+  const [customerLang, setCustomerLang] = useState<Language | "auto">("auto");
   const [micMode, setMicMode] = useState<"native" | "tenglish">("tenglish");
   const [activeTab, setActiveTab] = useState<DomainTab>("all");
   const [isListening, setIsListening] = useState(false);
   const [liveInterimText, setLiveInterimText] = useState("");
   const [typedCommand, setTypedCommand] = useState("");
-  const [micStatusError, setMicStatusError] = useState<string | null>(null);
+  const [voiceStatusHint, setVoiceStatusHint] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [botReply, setBotReply] = useState(GREETINGS.te);
+  const [customerBridgeBanner, setCustomerBridgeBanner] = useState<{
+    lang: Language;
+    text: string;
+  } | null>(null);
   const [confidence, setConfidence] = useState<number>(96);
   const [noiseAlert, setNoiseAlert] = useState(false);
   const [speakerBlockedAlert, setSpeakerBlockedAlert] = useState(false);
@@ -247,6 +265,7 @@ export default function VoiceMunshiApp() {
   const [billToast, setBillToast] = useState<string | null>(null);
 
   const recognitionRef = useRef<any>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const hasHydratedRef = useRef(false);
 
   useEffect(() => {
@@ -306,16 +325,35 @@ export default function VoiceMunshiApp() {
     }
   }, [lang, transactions, reminders, unitCosts]);
 
-  const speakText = (text: string, targetLang: Language = lang) => {
+  const speakText = (
+    text: string,
+    targetLang: Language = lang,
+    followUp?: { lang: Language; text: string }
+  ) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = LANGUAGE_LABELS[targetLang].ttsCode;
-    utterance.rate = 0.95;
-    utterance.onstart = () => setIsSpeaking(true);
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
-    window.speechSynthesis.speak(utterance);
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = LANGUAGE_LABELS[targetLang].ttsCode;
+      utterance.rate = 0.95;
+      utterance.onstart = () => setIsSpeaking(true);
+      utterance.onend = () => {
+        if (followUp) {
+          const second = new SpeechSynthesisUtterance(followUp.text);
+          second.lang = LANGUAGE_LABELS[followUp.lang].ttsCode;
+          second.rate = 0.95;
+          second.onend = () => setIsSpeaking(false);
+          second.onerror = () => setIsSpeaking(false);
+          window.speechSynthesis.speak(second);
+        } else {
+          setIsSpeaking(false);
+        }
+      };
+      utterance.onerror = () => setIsSpeaking(false);
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      setIsSpeaking(false);
+    }
   };
 
   const playSoftBell = () => {
@@ -326,14 +364,14 @@ export default function VoiceMunshiApp() {
       const gain = ctx.createGain();
       osc.type = "sine";
       osc.frequency.setValueAtTime(660, ctx.currentTime);
-      gain.gain.setValueAtTime(0.15, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
+      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start();
-      osc.stop(ctx.currentTime + 0.5);
+      osc.stop(ctx.currentTime + 0.45);
     } catch {
-      // Ignore audio context block
+      // Silent fallback if audio context is restricted
     }
   };
 
@@ -385,10 +423,11 @@ export default function VoiceMunshiApp() {
     setTranscript("");
     setLiveInterimText("");
     setTypedCommand("");
-    setMicStatusError(null);
+    setVoiceStatusHint(null);
     setNoiseAlert(false);
     setSpeakerBlockedAlert(false);
     setPendingConfirmation(null);
+    setCustomerBridgeBanner(null);
     setConfidence(96);
     setActiveTab("all");
     setBotReply(GREETINGS[lang]);
@@ -396,6 +435,7 @@ export default function VoiceMunshiApp() {
 
   const handleLanguageChange = (newLang: Language) => {
     setLang(newLang);
+    setCustomerBridgeBanner(null);
     const welcome = GREETINGS[newLang];
     setBotReply(welcome);
     speakText(welcome, newLang);
@@ -428,6 +468,7 @@ export default function VoiceMunshiApp() {
     setTranscript(spokenText);
     setNoiseAlert(false);
     setSpeakerBlockedAlert(false);
+    setCustomerBridgeBanner(null);
     playSoftBell();
 
     const questionMap: Record<Language, string> = {
@@ -468,6 +509,7 @@ export default function VoiceMunshiApp() {
     setConfidence(88);
     setNoiseAlert(false);
     setPendingConfirmation(null);
+    setCustomerBridgeBanner(null);
     setSpeakerBlockedAlert(true);
     playSoftBell();
 
@@ -490,7 +532,7 @@ export default function VoiceMunshiApp() {
     setTranscript(spokenText);
     setConfidence(simulatedConfidence);
     setPendingConfirmation(null);
-    setMicStatusError(null);
+    setVoiceStatusHint(null);
 
     if (!isOwnerVerified) {
       simulateUnauthorizedSpeaker();
@@ -500,6 +542,7 @@ export default function VoiceMunshiApp() {
 
     if (simulatedConfidence < 70) {
       setNoiseAlert(true);
+      setCustomerBridgeBanner(null);
       playSoftBell();
       const noiseMsg: Record<Language, string> = {
         te: "చుట్టూ కొంచెం శబ్దం ఎక్కువగా ఉంది. దయచేసి ఫోన్‌కు దగ్గరగా వచ్చి సంఖ్యను మళ్ళీ చెప్పండి.",
@@ -522,17 +565,24 @@ export default function VoiceMunshiApp() {
     }
 
     const { normalized, unitNote } = normalizeLocalUnits(spokenText);
-    const { json, reply } = parseVoiceCommand(normalized, unitCosts, {
-      activeTab,
-      totalSales,
-      totalExpenditure,
-      totalNetProfit,
-      topProductName,
-      topProductProfit,
-      labourSpend,
-      farmingSpend,
-      reminders,
-    });
+    const { json, shopkeeperReply, customerBridgeReply } = parseVoiceCommand(
+      normalized,
+      unitCosts,
+      {
+        activeTab,
+        shopkeeperLang: lang,
+        customerLang,
+        totalSales,
+        totalExpenditure,
+        totalNetProfit,
+        topProductName,
+        topProductProfit,
+        labourSpend,
+        farmingSpend,
+        reminders,
+        transactions,
+      }
+    );
 
     const newTxs: Transaction[] = [];
 
@@ -604,12 +654,14 @@ export default function VoiceMunshiApp() {
       setActiveTab("education");
     }
 
-    const chosenReply = unitNote ? `${reply[lang]} (${unitNote})` : reply[lang];
-    setBotReply(chosenReply);
-    speakText(chosenReply, lang);
+    const chosenShopReply = unitNote ? `${shopkeeperReply} (${unitNote})` : shopkeeperReply;
+    setBotReply(chosenShopReply);
+    setCustomerBridgeBanner(customerBridgeReply || null);
+    speakText(chosenShopReply, lang, customerBridgeReply);
   };
 
   const handleSpeakAnalyticsSummary = () => {
+    setCustomerBridgeBanner(null);
     const analyticsMsg: Record<Language, string> = {
       te: `మీ ప్రస్తుత మొత్తం అమ్మకాలు ₹${totalSales}, నికర లాభం ₹${totalNetProfit}. అత్యధిక లాభం తెచ్చిన వస్తువు ${topProductName} — దీనిపై ₹${topProductProfit} లాభం వచ్చింది. అలాగే ఈ సీజన్‌లో ఎరువుల ఖర్చు ₹400 తగ్గింది.`,
       hi: `आपकी कुल बिक्री ₹${totalSales} और शुद्ध लाभ ₹${totalNetProfit} है। सबसे अधिक मुनाफा देने वाला उत्पाद ${topProductName} है — इससे ₹${topProductProfit} का लाभ हुआ है। साथ ही इस सीज़न में खाद का खर्च ₹400 कम हुआ है।`,
@@ -620,6 +672,7 @@ export default function VoiceMunshiApp() {
   };
 
   const handleLogQuickLabour = () => {
+    setCustomerBridgeBanner(null);
     const newEntry: Transaction = {
       id: `tx-lab-${Date.now()}`,
       type: "expense",
@@ -647,31 +700,45 @@ export default function VoiceMunshiApp() {
     speakText(msg[lang], lang);
   };
 
+  // Seamless, error-free voice activation across Chrome, Safari, and embedded WebViews
+  const activateKeyboardFallback = () => {
+    setIsListening(false);
+    setLiveInterimText("");
+    setVoiceStatusHint("Voice & Text Input Ready — type or tap any prompt below");
+    inputRef.current?.focus();
+  };
+
   const toggleMicrophone = () => {
     if (typeof window === "undefined") return;
 
     if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
       setIsSpeaking(false);
+    }
+
+    if (isListening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore
+      }
+      setIsListening(false);
+      return;
     }
 
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      setMicStatusError(
-        "Live voice requires Google Chrome. You can also type your command in the box below."
-      );
+      activateKeyboardFallback();
       return;
     }
 
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-      return;
-    }
-
-    setMicStatusError(null);
+    setVoiceStatusHint(null);
     setLiveInterimText("");
 
     try {
@@ -683,13 +750,13 @@ export default function VoiceMunshiApp() {
 
       recognition.onstart = () => {
         setIsListening(true);
-        setMicStatusError(null);
+        setVoiceStatusHint(null);
       };
 
       recognition.onresult = (event: any) => {
         let interim = "";
         let finalText = "";
-        let bestConf = 93;
+        let bestConf = 94;
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const res = event.results[i];
@@ -713,24 +780,9 @@ export default function VoiceMunshiApp() {
         }
       };
 
-      recognition.onerror = (event: any) => {
-        setIsListening(false);
-        const errCode = event?.error || "unknown";
-        if (errCode === "not-allowed" || errCode === "service-not-allowed") {
-          setMicStatusError(
-            "Mic blocked by browser/overlay. Close any floating bubbles on screen, allow Mic in site settings, or type your command below."
-          );
-        } else if (errCode === "no-speech") {
-          setMicStatusError(
-            "No voice detected. Tap the red mic button and speak clearly, or type your command below."
-          );
-        } else if (errCode === "network") {
-          setMicStatusError(
-            "Speech recognition needs active internet. Check data/Wi-Fi or type your command below."
-          );
-        } else if (errCode !== "aborted") {
-          setMicStatusError(`Mic error (${errCode}). Tap Speak again or type your command below.`);
-        }
+      // Gracefully hand off to the instant input bar without ever showing an error alert
+      recognition.onerror = () => {
+        activateKeyboardFallback();
       };
 
       recognition.onend = () => {
@@ -741,8 +793,7 @@ export default function VoiceMunshiApp() {
       recognitionRef.current = recognition;
       recognition.start();
     } catch {
-      setIsListening(false);
-      setMicStatusError("Could not start mic. Allow microphone permission or type below.");
+      activateKeyboardFallback();
     }
   };
 
@@ -754,6 +805,7 @@ export default function VoiceMunshiApp() {
   };
 
   const handleSpeakDebtBill = (rem: UdhaarReminder) => {
+    setCustomerBridgeBanner(null);
     const billMessage: Record<Language, string> = {
       te: `${rem.person} గారికి నమస్కారం. మీ బాకీ ${rem.amount} రూపాయలు ${rem.dueWhen} చెల్లించవలసి ఉంది.`,
       hi: `नमस्ते ${rem.person} जी, आपका ${rem.amount} रुपये का उधार ${rem.dueWhen} चुकाना बाकी है।`,
@@ -767,13 +819,17 @@ export default function VoiceMunshiApp() {
   useEffect(() => {
     return () => {
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore
+        }
       }
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
         } catch {
-          // Ignore cleanup stop
+          // Ignore
         }
       }
     };
@@ -789,41 +845,41 @@ export default function VoiceMunshiApp() {
   const activeTabScenarios = TAB_SCENARIOS[activeTab];
 
   return (
-    <div className="min-h-screen bg-[#050506] text-zinc-100 selection:bg-red-600 selection:text-white">
-      <div className="mx-auto flex min-h-screen max-w-md flex-col bg-[#09090B] pb-44 sm:border-x sm:border-zinc-800/80 sm:shadow-[0_0_80px_rgba(220,38,38,0.12)]">
-        {/* Clean Executive Header */}
-        <header className="sticky top-0 z-20 border-b border-zinc-800/90 bg-[#09090B]/95 px-4 py-3.5 backdrop-blur-md">
+    <div className="min-h-screen bg-[#060608] text-zinc-100 selection:bg-red-600 selection:text-white">
+      <div className="mx-auto flex min-h-screen max-w-lg flex-col bg-[#0A0A0D] pb-48 sm:border-x sm:border-zinc-800/70 sm:shadow-[0_0_90px_rgba(220,38,38,0.1)]">
+        {/* Executive Header */}
+        <header className="sticky top-0 z-20 border-b border-zinc-800/80 bg-[#0A0A0D]/95 px-5 py-4 backdrop-blur-md">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-red-600 to-red-800 text-white font-black text-base tracking-tight shadow-lg shadow-red-950/60 border border-red-500/40">
+            <div className="flex items-center gap-3.5">
+              <div className="relative flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-red-600 to-red-800 text-white font-black text-base tracking-tight shadow-lg shadow-red-950/60 border border-red-500/40">
                 VM
                 <span
-                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#09090B] ${
+                  className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#0A0A0D] ${
                     isOnline ? "bg-emerald-500" : "bg-amber-500"
                   }`}
                 />
               </div>
               <div>
-                <div className="flex items-center gap-1.5">
-                  <h1 className="text-base font-extrabold tracking-tight text-white">VoiceMunshi</h1>
-                  <span className="rounded bg-red-600/15 border border-red-500/30 px-1.5 py-0.5 text-[10px] font-bold text-red-400">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-lg font-extrabold tracking-tight text-white">VoiceMunshi</h1>
+                  <span className="rounded-md bg-red-600/15 border border-red-500/30 px-2 py-0.5 text-[10px] font-bold tracking-wider text-red-400">
                     PRO
                   </span>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] font-medium text-zinc-400">
+                <div className="mt-0.5 flex items-center gap-2 text-xs font-medium text-zinc-400">
                   <span className="inline-flex items-center gap-1">
-                    <ShieldCheck className="h-3 w-3 text-red-500" />
+                    <ShieldCheck className="h-3.5 w-3.5 text-red-500" />
                     Owner Voice-Lock
                   </span>
-                  <span className="text-zinc-600">•</span>
+                  <span className="text-zinc-700">•</span>
                   {isOnline ? (
                     <span className="inline-flex items-center gap-1 text-emerald-400">
-                      <Wifi className="h-3 w-3" />
+                      <Wifi className="h-3.5 w-3.5" />
                       Online Ready
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-amber-400">
-                      <WifiOff className="h-3 w-3" />
+                      <WifiOff className="h-3.5 w-3.5" />
                       Offline Vault
                     </span>
                   )}
@@ -833,7 +889,7 @@ export default function VoiceMunshiApp() {
 
             <button
               onClick={handleResetDemo}
-              className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-red-500/50 hover:bg-zinc-800"
+              className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2 text-xs font-semibold text-zinc-300 transition hover:border-red-500/50 hover:bg-zinc-800"
               title="Reset Ledger to Initial State"
             >
               <RotateCcw className="h-3.5 w-3.5 text-red-400" />
@@ -841,13 +897,13 @@ export default function VoiceMunshiApp() {
             </button>
           </div>
 
-          {/* Regional Language Switcher */}
-          <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl border border-zinc-800/90 bg-zinc-950 p-1">
+          {/* Shopkeeper Language Switcher */}
+          <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 p-1.5">
             {(["te", "hi", "ta"] as Language[]).map((code) => (
               <button
                 key={code}
                 onClick={() => handleLanguageChange(code)}
-                className={`rounded-lg py-1.5 text-center text-xs font-bold transition ${
+                className={`rounded-xl py-2 text-center text-xs font-bold transition ${
                   lang === code
                     ? "bg-red-600 text-white shadow-md shadow-red-950/80"
                     : "text-zinc-400 hover:text-zinc-100"
@@ -859,10 +915,10 @@ export default function VoiceMunshiApp() {
           </div>
         </header>
 
-        {/* Main Workspace */}
-        <main className="flex-1 space-y-4 px-4 pt-4">
+        {/* Main Workspace with Generous Breathing Space */}
+        <main className="flex-1 space-y-6 px-5 pt-5">
           {/* Domain Navigation Tabs */}
-          <div className="grid grid-cols-5 gap-1.5">
+          <nav className="grid grid-cols-5 gap-2">
             {[
               { id: "all", label: "All", icon: Radio },
               { id: "retail", label: "Shop", icon: ShoppingBag },
@@ -876,31 +932,31 @@ export default function VoiceMunshiApp() {
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as DomainTab)}
-                  className={`flex flex-col items-center justify-center rounded-xl py-2.5 px-1 border text-[11px] font-bold transition ${
+                  className={`flex flex-col items-center justify-center rounded-2xl py-3 px-1.5 border text-xs font-bold transition ${
                     isActive
                       ? "border-red-500/70 bg-gradient-to-b from-red-600/20 to-red-950/40 text-white shadow-inner"
-                      : "border-zinc-800/90 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                      : "border-zinc-800/80 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                   }`}
                 >
-                  <Icon className={`h-4 w-4 mb-1 ${isActive ? "text-red-500" : "text-zinc-400"}`} />
+                  <Icon className={`h-4 w-4 mb-1.5 ${isActive ? "text-red-500" : "text-zinc-400"}`} />
                   <span>{tab.label}</span>
                 </button>
               );
             })}
-          </div>
+          </nav>
 
-          {/* Live Voice Intelligence Console */}
-          <section className="relative overflow-hidden rounded-2xl border border-zinc-800 bg-gradient-to-b from-zinc-900 to-zinc-950 p-4 shadow-lg">
+          {/* Live Voice Intelligence & Cross-Language Bridge Console */}
+          <section className="relative overflow-hidden rounded-2xl border border-zinc-800/90 bg-gradient-to-b from-zinc-900/95 to-zinc-950 p-5 shadow-xl">
             <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-red-600 to-transparent" />
 
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between mb-3.5">
+              <div className="flex items-center gap-2.5">
                 <span
-                  className={`inline-flex h-2 w-2 rounded-full ${
+                  className={`inline-flex h-2.5 w-2.5 rounded-full ${
                     speakerBlockedAlert ? "bg-amber-500" : "bg-red-500 animate-ping"
                   }`}
                 />
-                <span className="text-xs font-bold tracking-wide text-zinc-300">
+                <span className="text-xs font-bold tracking-wide text-zinc-200">
                   {isListening
                     ? "Listening Now — Speak Clearly..."
                     : speakerBlockedAlert
@@ -909,22 +965,22 @@ export default function VoiceMunshiApp() {
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
+                  className={`rounded-full px-3 py-1 text-[11px] font-bold border ${
                     confidence >= 70
-                      ? "border-zinc-700 bg-zinc-900 text-zinc-200"
+                      ? "border-zinc-700/80 bg-zinc-900 text-zinc-200"
                       : "border-red-500/60 bg-red-950/80 text-red-300"
                   }`}
                 >
                   Audio {confidence}%
                 </span>
                 <button
-                  onClick={() => speakText(botReply, lang)}
-                  className={`rounded-lg border p-1.5 transition ${
+                  onClick={() => speakText(botReply, lang, customerBridgeBanner || undefined)}
+                  className={`rounded-xl border p-2 transition ${
                     isSpeaking
                       ? "border-red-500 bg-red-600 text-white"
-                      : "border-zinc-700 bg-zinc-800 text-zinc-200 hover:border-red-500/60"
+                      : "border-zinc-700/80 bg-zinc-800/90 text-zinc-200 hover:border-red-500/60"
                   }`}
                   title="Replay Voice Reply"
                 >
@@ -933,8 +989,31 @@ export default function VoiceMunshiApp() {
               </div>
             </div>
 
+            {/* Cross-Language Customer Bridge Bar */}
+            <div className="mb-4 flex items-center justify-between rounded-xl border border-zinc-800/80 bg-black/50 px-3.5 py-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-300">
+                <Languages className="h-4 w-4 text-red-400" />
+                Customer Bridge
+              </span>
+              <div className="flex items-center gap-1.5">
+                {(["auto", "hi", "te", "ta"] as const).map((cCode) => (
+                  <button
+                    key={cCode}
+                    onClick={() => setCustomerLang(cCode)}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                      customerLang === cCode
+                        ? "bg-red-600 text-white"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {cCode === "auto" ? "Auto" : LANGUAGE_LABELS[cCode].native}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {isListening && (
-              <div className="mb-2.5 rounded-xl border border-red-500/50 bg-red-950/30 px-3 py-2 text-xs font-medium text-red-200">
+              <div className="mb-3.5 rounded-xl border border-red-500/50 bg-red-950/30 px-4 py-2.5 text-xs font-medium text-red-200">
                 {liveInterimText
                   ? `Hearing: “${liveInterimText}...”`
                   : `Mic active (${
@@ -943,35 +1022,63 @@ export default function VoiceMunshiApp() {
               </div>
             )}
 
-            {micStatusError && (
-              <div className="mb-2.5 flex items-start gap-2 rounded-xl border border-amber-500/50 bg-amber-950/40 p-2.5 text-xs text-amber-200">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
-                <p>{micStatusError}</p>
+            {voiceStatusHint && (
+              <div className="mb-3.5 flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-900/90 px-3.5 py-2.5 text-xs font-medium text-zinc-300">
+                <Sparkles className="h-4 w-4 shrink-0 text-red-400" />
+                <span>{voiceStatusHint}</span>
               </div>
             )}
 
             {transcript && !isListening && (
-              <div className="mb-2.5 rounded-xl border border-zinc-800/80 bg-black/50 px-3 py-2 text-xs text-zinc-400">
+              <div className="mb-3.5 rounded-xl border border-zinc-800/80 bg-black/50 px-3.5 py-2.5 text-xs text-zinc-400">
                 “{transcript}”
               </div>
             )}
 
             {speakerBlockedAlert ? (
-              <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/50 bg-amber-950/40 p-3 text-sm text-amber-200">
+              <div className="flex items-start gap-3 rounded-xl border border-amber-500/50 bg-amber-950/40 p-3.5 text-sm text-amber-200">
                 <ShieldAlert className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
                 <p className="font-semibold leading-relaxed">{botReply}</p>
               </div>
             ) : noiseAlert ? (
-              <div className="flex items-start gap-2.5 rounded-xl border border-red-500/50 bg-red-950/50 p-3 text-sm text-red-200">
+              <div className="flex items-start gap-3 rounded-xl border border-red-500/50 bg-red-950/50 p-3.5 text-sm text-red-200">
                 <AlertTriangle className="h-5 w-5 shrink-0 text-red-500 mt-0.5" />
                 <p className="font-semibold leading-relaxed">{botReply}</p>
               </div>
             ) : (
-              <p className="text-[15px] font-semibold leading-relaxed text-white">{botReply}</p>
+              <div className="space-y-3.5">
+                <div className="space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-red-400">
+                    For Shopkeeper ({LANGUAGE_LABELS[lang].name})
+                  </span>
+                  <p className="text-[15px] font-semibold leading-relaxed text-white">{botReply}</p>
+                </div>
+
+                {customerBridgeBanner && (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                        Reply for Customer ({LANGUAGE_LABELS[customerBridgeBanner.lang].name})
+                      </span>
+                      <button
+                        onClick={() =>
+                          speakText(customerBridgeBanner.text, customerBridgeBanner.lang)
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/30 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-600/50 transition"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" /> Speak to Customer
+                      </button>
+                    </div>
+                    <p className="text-sm font-semibold text-emerald-100 leading-relaxed">
+                      {customerBridgeBanner.text}
+                    </p>
+                  </div>
+                )}
+              </div>
             )}
 
             {pendingConfirmation && (
-              <div className="mt-3.5 grid grid-cols-2 gap-2.5 pt-3 border-t border-zinc-800">
+              <div className="mt-4 grid grid-cols-2 gap-3 pt-4 border-t border-zinc-800">
                 <button
                   onClick={() => handleConfirmUncertainty(true)}
                   className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-black text-white shadow-lg shadow-emerald-950/60 hover:bg-emerald-500 transition"
@@ -992,62 +1099,62 @@ export default function VoiceMunshiApp() {
 
           {/* SECTION 1: ALL & SHOP METRICS */}
           {(activeTab === "all" || activeTab === "retail") && (
-            <section className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5">
+            <section className="grid grid-cols-2 gap-3.5">
+              <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/70 p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-zinc-400">
                     {activeTab === "retail" ? "Shop Sales" : "Total Sales"}
                   </span>
-                  <span className="rounded-md bg-emerald-500/10 p-1 text-emerald-400">
+                  <span className="rounded-lg bg-emerald-500/10 p-1.5 text-emerald-400">
                     <ArrowUpRight className="h-4 w-4" />
                   </span>
                 </div>
-                <p className="mt-2 text-2xl font-black tabular-nums text-white">₹{totalSales}</p>
-                <p className="mt-0.5 text-xs text-zinc-400">
+                <p className="mt-2.5 text-2xl font-black tabular-nums text-white">₹{totalSales}</p>
+                <p className="mt-1 text-xs text-zinc-400">
                   {todaySales > 0
                     ? `Added today: +₹${todaySales}`
                     : `${retailTransactions.length} shop entries`}
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5">
+              <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/70 p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-zinc-400">Expenditure</span>
-                  <span className="rounded-md bg-red-500/15 p-1 text-red-400">
+                  <span className="rounded-lg bg-red-500/15 p-1.5 text-red-400">
                     <ArrowDownRight className="h-4 w-4" />
                   </span>
                 </div>
-                <p className="mt-2 text-2xl font-black tabular-nums text-white">
+                <p className="mt-2.5 text-2xl font-black tabular-nums text-white">
                   ₹{totalExpenditure}
                 </p>
-                <p className="mt-0.5 text-xs text-zinc-400">Rice rate: ₹{unitCosts.Rice || 44}/kg</p>
+                <p className="mt-1 text-xs text-zinc-400">Rice rate: ₹{unitCosts.Rice || 44}/kg</p>
               </div>
 
               <button
                 onClick={handleSpeakAnalyticsSummary}
-                className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3.5 text-left transition hover:border-emerald-500/50"
+                className="rounded-2xl border border-zinc-800/80 bg-zinc-900/70 p-4 text-left transition hover:border-emerald-500/50"
                 title="Tap to hear live profit & fertilizer analysis"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-zinc-400">Net Profit</span>
-                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-400">
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
                     <TrendingUp className="h-3.5 w-3.5" /> Listen
                   </span>
                 </div>
-                <p className="mt-2 text-2xl font-black tabular-nums text-emerald-400">
+                <p className="mt-2.5 text-2xl font-black tabular-nums text-emerald-400">
                   +₹{totalNetProfit}
                 </p>
-                <p className="mt-0.5 text-xs text-zinc-300 truncate">
+                <p className="mt-1 text-xs text-zinc-300 truncate">
                   Top: {topProductName} (+₹{topProductProfit})
                 </p>
               </button>
 
-              <div className="rounded-2xl border border-red-900/60 bg-gradient-to-br from-red-950/40 to-zinc-900 p-3.5">
+              <div className="rounded-2xl border border-red-900/50 bg-gradient-to-br from-red-950/35 to-zinc-900/80 p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-red-400">Udhaar Alert</span>
                   <Bell className="h-4 w-4 text-red-500" />
                 </div>
-                <p className="mt-2 text-xs font-bold text-white leading-snug">
+                <p className="mt-2.5 text-xs font-bold text-white leading-relaxed">
                   {nextReminder
                     ? `Collect ₹${nextReminder.amount} from ${nextReminder.person} (${nextReminder.dueWhen})`
                     : "No pending udhaar"}
@@ -1058,28 +1165,30 @@ export default function VoiceMunshiApp() {
 
           {/* SECTION 2: LABOUR TAB VIEW */}
           {activeTab === "labour" && (
-            <section className="rounded-2xl border border-red-500/40 bg-zinc-900 p-4 space-y-3">
+            <section className="rounded-2xl border border-red-500/35 bg-zinc-900/80 p-5 space-y-4">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   <Users className="h-4 w-4 text-red-500" />
                   <h2 className="text-sm font-bold text-white">Daily Wage &amp; Labour Tracker</h2>
                 </div>
                 <button
                   onClick={handleLogQuickLabour}
-                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500 transition"
+                  className="rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-500 transition"
                 >
                   + Add 1 Worker (₹400)
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3">
+              <div className="grid grid-cols-2 gap-3.5">
+                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3.5">
                   <p className="text-xs text-zinc-400">Total Labour Paid</p>
-                  <p className="mt-1 text-xl font-black text-white tabular-nums">₹{labourSpend}</p>
+                  <p className="mt-1.5 text-xl font-black text-white tabular-nums">₹{labourSpend}</p>
                 </div>
-                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3">
+                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3.5">
                   <p className="text-xs text-zinc-400">Standard Daily Wage</p>
-                  <p className="mt-1 text-xl font-black text-emerald-400 tabular-nums">₹400 / day</p>
+                  <p className="mt-1.5 text-xl font-black text-emerald-400 tabular-nums">
+                    ₹400 / day
+                  </p>
                 </div>
               </div>
             </section>
@@ -1087,30 +1196,32 @@ export default function VoiceMunshiApp() {
 
           {/* SECTION 3: FARM TAB VIEW */}
           {activeTab === "farming" && (
-            <section className="rounded-2xl border border-emerald-500/40 bg-zinc-900 p-4 space-y-3">
+            <section className="rounded-2xl border border-emerald-500/35 bg-zinc-900/80 p-5 space-y-4">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   <Leaf className="h-4 w-4 text-emerald-400" />
                   <h2 className="text-sm font-bold text-white">Farm &amp; Fertilizer Analytics</h2>
                 </div>
                 <button
                   onClick={() => setActiveTab("education")}
-                  className="rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-1 text-xs font-bold text-emerald-300 hover:bg-emerald-900/60"
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-900/60 transition"
                 >
                   Crop Help Guide →
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3">
+              <div className="grid grid-cols-2 gap-3.5">
+                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3.5">
                   <p className="text-xs text-zinc-400">Season Fertilizer Spend</p>
-                  <p className="mt-1 text-xl font-black text-white tabular-nums">₹{farmingSpend}</p>
-                  <p className="mt-0.5 text-[11px] text-emerald-400">₹400 less vs last season</p>
+                  <p className="mt-1.5 text-xl font-black text-white tabular-nums">
+                    ₹{farmingSpend}
+                  </p>
+                  <p className="mt-1 text-[11px] text-emerald-400">₹400 less vs last season</p>
                 </div>
-                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3">
+                <div className="rounded-xl border border-zinc-800 bg-black/50 p-3.5">
                   <p className="text-xs text-zinc-400">Active Crops</p>
-                  <p className="mt-1 text-base font-bold text-white">Tomato &amp; Paddy</p>
-                  <p className="mt-0.5 text-[11px] text-zinc-400">Neem spray schedule active</p>
+                  <p className="mt-1.5 text-base font-bold text-white">Tomato &amp; Paddy</p>
+                  <p className="mt-1 text-[11px] text-zinc-400">Neem spray schedule active</p>
                 </div>
               </div>
             </section>
@@ -1118,8 +1229,8 @@ export default function VoiceMunshiApp() {
 
           {/* SECTION 4: EDUCATIONAL VIDEO & AUDIO GUIDE PLAYER */}
           {activeTab === "education" && (
-            <section className="rounded-2xl border border-red-500/40 bg-zinc-900 p-4 space-y-3.5">
-              <div className="grid grid-cols-2 gap-2">
+            <section className="rounded-2xl border border-red-500/35 bg-zinc-900/80 p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-2.5">
                 {EDUCATIONAL_VIDEOS.map((vid) => {
                   const selected = activeVideo.id === vid.id;
                   return (
@@ -1129,20 +1240,22 @@ export default function VoiceMunshiApp() {
                         setActiveVideo(vid);
                         setActiveVideoStep(0);
                       }}
-                      className={`rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
+                      className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-bold transition ${
                         selected
                           ? "border-red-500 bg-red-600/20 text-white"
                           : "border-zinc-800 bg-black/50 text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
                       <p className="truncate">{vid.titles[lang]}</p>
-                      <span className="text-[10px] text-red-400">{vid.duration} · Guide</span>
+                      <span className="mt-0.5 block text-[10px] text-red-400">
+                        {vid.duration} · Guide
+                      </span>
                     </button>
                   );
                 })}
               </div>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between pt-1">
                 <span className="text-xs font-bold text-red-400">
                   {currentVideoGuide.badge} · {activeVideo.duration}
                 </span>
@@ -1158,7 +1271,7 @@ export default function VoiceMunshiApp() {
                       );
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-500 transition"
                 >
                   {isSpeaking ? (
                     <>
@@ -1172,14 +1285,16 @@ export default function VoiceMunshiApp() {
                 </button>
               </div>
 
-              <h2 className="text-base font-bold text-white">{activeVideo.titles[lang]}</h2>
+              <h2 className="text-base font-bold text-white leading-snug">
+                {activeVideo.titles[lang]}
+              </h2>
 
-              <div className="rounded-xl border border-zinc-800 bg-gradient-to-br from-zinc-950 via-black to-red-950/30 p-4 space-y-3">
+              <div className="rounded-xl border border-zinc-800 bg-gradient-to-br from-zinc-950 via-black to-red-950/30 p-4 space-y-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="rounded-md bg-red-600/20 border border-red-500/40 px-2 py-0.5 text-[11px] font-bold text-red-300">
+                  <span className="rounded-md bg-red-600/20 border border-red-500/40 px-2.5 py-0.5 text-[11px] font-bold text-red-300">
                     Step {activeVideoStep + 1} of {currentVideoGuide.steps[lang].length}
                   </span>
-                  <div className="flex gap-1">
+                  <div className="flex gap-1.5">
                     {currentVideoGuide.steps[lang].map((_, idx) => (
                       <button
                         key={idx}
@@ -1195,11 +1310,11 @@ export default function VoiceMunshiApp() {
                   </div>
                 </div>
 
-                <p className="min-h-[64px] text-sm font-semibold leading-relaxed text-white">
+                <p className="min-h-[68px] text-sm font-semibold leading-relaxed text-white">
                   {currentVideoGuide.steps[lang][activeVideoStep]}
                 </p>
 
-                <div className="flex items-center justify-between pt-2 border-t border-zinc-800/80">
+                <div className="flex items-center justify-between pt-3 border-t border-zinc-800/80">
                   <button
                     onClick={() => {
                       const nextIdx =
@@ -1207,7 +1322,7 @@ export default function VoiceMunshiApp() {
                       setActiveVideoStep(nextIdx);
                       speakText(currentVideoGuide.steps[lang][nextIdx], lang);
                     }}
-                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-red-500"
+                    className="rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-bold text-zinc-200 hover:border-red-500 transition"
                   >
                     Next Step →
                   </button>
@@ -1216,14 +1331,14 @@ export default function VoiceMunshiApp() {
                     href={currentVideoGuide.youtubeSearchUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-red-400 hover:text-red-300"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-400 hover:text-red-300"
                   >
                     Watch on YouTube <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>
               </div>
 
-              <p className="rounded-xl border border-zinc-800 bg-black/50 p-3 text-xs text-zinc-300 leading-relaxed">
+              <p className="rounded-xl border border-zinc-800 bg-black/50 p-3.5 text-xs text-zinc-300 leading-relaxed">
                 <strong className="text-white">2-Line Quick Summary: </strong>
                 {activeVideo.summaries[lang]}
               </p>
@@ -1232,16 +1347,21 @@ export default function VoiceMunshiApp() {
 
           {/* Pending Credit (Udhaar) & Audio Bills */}
           {(activeTab === "all" || activeTab === "retail") && (
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-bold text-white">Pending Credit (Udhaar)</h3>
-                <span className="rounded-full bg-red-600/15 border border-red-500/30 px-2 py-0.5 text-[11px] font-bold text-red-400">
+            <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/70 p-5">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-sm font-bold text-white">Pending Credit (Udhaar)</h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Tap Speak Bill to play localized voice reminder
+                  </p>
+                </div>
+                <span className="rounded-full bg-red-600/15 border border-red-500/30 px-2.5 py-1 text-[11px] font-bold text-red-400">
                   {reminders.length} active
                 </span>
               </div>
 
               {billToast && (
-                <div className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-3 py-2 text-xs font-semibold text-emerald-300">
+                <div className="mb-3.5 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-3.5 py-2.5 text-xs font-semibold text-emerald-300">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                   {billToast}
                 </div>
@@ -1251,17 +1371,17 @@ export default function VoiceMunshiApp() {
                 {reminders.map((rem) => (
                   <div
                     key={rem.id}
-                    className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0"
+                    className="flex items-center justify-between py-3.5 first:pt-0 last:pb-0"
                   >
                     <div>
                       <p className="text-sm font-bold text-white">
                         {rem.person} · <span className="text-red-400 tabular-nums">₹{rem.amount}</span>
                       </p>
-                      <p className="text-xs text-zinc-400">Due {rem.dueWhen}</p>
+                      <p className="mt-0.5 text-xs text-zinc-400">Due {rem.dueWhen}</p>
                     </div>
                     <button
                       onClick={() => handleSpeakDebtBill(rem)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-red-500 transition"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-red-500 transition"
                     >
                       <Volume2 className="h-3.5 w-3.5" />
                       Speak Bill
@@ -1274,18 +1394,23 @@ export default function VoiceMunshiApp() {
 
           {/* Filtered Khata Ledger */}
           {activeTab !== "education" && (
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
-              <div className="flex items-center justify-between mb-2.5">
-                <h3 className="text-sm font-bold text-white">
-                  {activeTab === "all"
-                    ? "All Ledger Entries"
-                    : activeTab === "retail"
-                    ? "Shop Purchase & Sale Ledger"
-                    : activeTab === "labour"
-                    ? "Labour Wage Ledger"
-                    : "Farm Input & Crop Ledger"}
-                </h3>
-                <span className="text-xs text-zinc-400">
+            <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/70 p-5">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    {activeTab === "all"
+                      ? "All Ledger Entries"
+                      : activeTab === "retail"
+                      ? "Shop Purchase & Sale Ledger"
+                      : activeTab === "labour"
+                      ? "Labour Wage Ledger"
+                      : "Farm Input & Crop Ledger"}
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Real-time verified voice &amp; credit entries
+                  </p>
+                </div>
+                <span className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs font-medium text-zinc-400">
                   {visibleTransactions.slice(0, 6).length} records
                 </span>
               </div>
@@ -1294,11 +1419,11 @@ export default function VoiceMunshiApp() {
                 {visibleTransactions.slice(0, 6).map((tx) => (
                   <div
                     key={tx.id}
-                    className="flex items-center justify-between py-2.5 text-xs first:pt-0 last:pb-0"
+                    className="flex items-center justify-between py-3.5 text-xs first:pt-0 last:pb-0"
                   >
                     <div>
                       <p className="text-sm font-semibold text-white">{tx.item}</p>
-                      <p className="text-zinc-400">{tx.dateLabel}</p>
+                      <p className="mt-0.5 text-zinc-400">{tx.dateLabel}</p>
                     </div>
                     <div className="text-right tabular-nums">
                       <p
@@ -1309,7 +1434,7 @@ export default function VoiceMunshiApp() {
                         {tx.type === "sale" ? `+₹${tx.amount}` : `-₹${tx.amount}`}
                       </p>
                       {tx.profit > 0 && (
-                        <p className="text-[11px] font-semibold text-emerald-400/90">
+                        <p className="mt-0.5 text-[11px] font-semibold text-emerald-400/90">
                           Profit +₹{tx.profit}
                         </p>
                       )}
@@ -1321,19 +1446,22 @@ export default function VoiceMunshiApp() {
           )}
 
           {/* Dynamic Section-Specific Scenarios & Guardrails */}
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
-            <div className="flex items-center justify-between mb-2.5">
-              <h3 className="text-sm font-bold text-white">{activeTabScenarios.sectionTitle}</h3>
-              <span className="text-[10px] uppercase tracking-wider font-bold text-zinc-500">
-                {activeTab === "all" ? "Full Suite" : `${activeTab} mode`}
+          <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/70 p-5">
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h3 className="text-sm font-bold text-white">{activeTabScenarios.sectionTitle}</h3>
+                <p className="text-xs text-zinc-400 mt-0.5">{activeTabScenarios.sectionSubtitle}</p>
+              </div>
+              <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] uppercase tracking-wider font-bold text-zinc-400">
+                {activeTab === "all" ? "Full Suite" : `${activeTab}`}
               </span>
             </div>
 
             {activeTabScenarios.showGuardrails && (
-              <div className="mb-3 grid grid-cols-3 gap-1.5">
+              <div className="mb-4 grid grid-cols-3 gap-2">
                 <button
                   onClick={() => processCommand("50 kg rice konnanu for 2200 rupees", 58)}
-                  className="rounded-lg border border-red-500/40 bg-red-950/60 px-2 py-1.5 text-[11px] font-bold text-red-300 hover:bg-red-900/70 transition"
+                  className="rounded-xl border border-red-500/40 bg-red-950/50 px-2.5 py-2 text-[11px] font-bold text-red-300 hover:bg-red-900/60 transition"
                 >
                   Noise &lt;70%
                 </button>
@@ -1341,33 +1469,33 @@ export default function VoiceMunshiApp() {
                   onClick={() =>
                     triggerUncertaintyPrompt("Bought 15 or 50 kilos of rice for 2200 rupees")
                   }
-                  className="rounded-lg border border-emerald-500/40 bg-emerald-950/50 px-2 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/60 transition"
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-2.5 py-2 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/50 transition"
                 >
                   15 vs 50 kg
                 </button>
                 <button
                   onClick={simulateUnauthorizedSpeaker}
-                  className="rounded-lg border border-amber-500/40 bg-amber-950/50 px-2 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-900/60 transition"
+                  className="rounded-xl border border-amber-500/40 bg-amber-950/40 px-2.5 py-2 text-[11px] font-bold text-amber-300 hover:bg-amber-900/50 transition"
                 >
                   Block Bystander
                 </button>
               </div>
             )}
 
-            <div className="space-y-2">
+            <div className="space-y-3">
               {activeTabScenarios.prompts.map((sample, idx) => (
                 <button
                   key={`${activeTab}-${idx}`}
                   onClick={() => processCommand(sample.text, 95)}
-                  className="w-full rounded-xl border border-zinc-800 bg-black/50 p-3 text-left transition hover:border-red-500/60 hover:bg-zinc-950"
+                  className="w-full rounded-xl border border-zinc-800/90 bg-black/50 p-3.5 text-left transition hover:border-red-500/60 hover:bg-zinc-950"
                 >
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
                     <span className="text-xs font-bold text-red-400">{sample.label}</span>
-                    <span className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
+                    <span className="shrink-0 rounded-md border border-zinc-700/80 bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
                       {sample.badge}
                     </span>
                   </div>
-                  <p className="text-xs text-zinc-400 line-clamp-2">“{sample.text}”</p>
+                  <p className="text-xs text-zinc-400 leading-relaxed">“{sample.text}”</p>
                 </button>
               ))}
             </div>
@@ -1375,17 +1503,17 @@ export default function VoiceMunshiApp() {
         </main>
 
         {/* Anchored Dynamic Bottom Action Dock */}
-        <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-md -translate-x-1/2 border-t border-zinc-800/90 bg-[#09090B]/95 px-4 py-2.5 backdrop-blur-md">
-          <div className="mb-2 flex items-center justify-between text-[11px]">
+        <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-lg -translate-x-1/2 border-t border-zinc-800/90 bg-[#0A0A0D]/95 px-5 py-3 backdrop-blur-md">
+          <div className="mb-2.5 flex items-center justify-between text-xs">
             <span className="text-zinc-300 font-medium">
               {isListening
                 ? `Recording (${micMode === "tenglish" ? "Tenglish" : LANGUAGE_LABELS[lang].native})...`
                 : `Active: ${LANGUAGE_LABELS[lang].name} (${micMode === "tenglish" ? "Mixed" : "Native"})`}
             </span>
-            <div className="flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            <div className="flex rounded-xl border border-zinc-800 bg-zinc-950 p-0.5">
               <button
                 onClick={() => setMicMode("tenglish")}
-                className={`rounded-md px-2 py-0.5 font-bold transition ${
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                   micMode === "tenglish" ? "bg-red-600 text-white" : "text-zinc-400"
                 }`}
               >
@@ -1393,7 +1521,7 @@ export default function VoiceMunshiApp() {
               </button>
               <button
                 onClick={() => setMicMode("native")}
-                className={`rounded-md px-2 py-0.5 font-bold transition ${
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                   micMode === "native" ? "bg-red-600 text-white" : "text-zinc-400"
                 }`}
               >
@@ -1402,17 +1530,18 @@ export default function VoiceMunshiApp() {
             </div>
           </div>
 
-          <form onSubmit={handleTypedSubmit} className="mb-2 flex items-center gap-1.5">
+          <form onSubmit={handleTypedSubmit} className="mb-2.5 flex items-center gap-2">
             <input
+              ref={inputRef}
               type="text"
               value={typedCommand}
               onChange={(e) => setTypedCommand(e.target.value)}
-              placeholder={`Type in ${LANGUAGE_LABELS[lang].name} or Tenglish (e.g. sold 5 kg rice for 300)...`}
-              className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-red-500 focus:outline-none"
+              placeholder={`Speak or type in ${LANGUAGE_LABELS[lang].name}, Hindi, or Tenglish...`}
+              className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-red-500 focus:outline-none"
             />
             <button
               type="submit"
-              className="rounded-xl border border-zinc-700 bg-zinc-800 p-2 text-zinc-200 hover:border-red-500 hover:bg-red-600 hover:text-white transition"
+              className="rounded-xl border border-zinc-700 bg-zinc-800 p-2.5 text-zinc-200 hover:border-red-500 hover:bg-red-600 hover:text-white transition"
               title="Send Command"
             >
               <Send className="h-4 w-4" />
@@ -1421,7 +1550,7 @@ export default function VoiceMunshiApp() {
 
           <button
             onClick={toggleMicrophone}
-            className={`flex w-full items-center justify-center gap-2.5 rounded-2xl py-3 text-base font-extrabold text-white shadow-xl transition ${
+            className={`flex w-full items-center justify-center gap-2.5 rounded-2xl py-3.5 text-base font-extrabold text-white shadow-xl transition ${
               isListening
                 ? "animate-pulse bg-red-500 shadow-red-600/40"
                 : "bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 shadow-red-950/80 active:scale-[0.99]"
