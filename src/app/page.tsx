@@ -37,6 +37,7 @@ import {
   DomainTab,
   LANGUAGE_LABELS,
   GREETINGS,
+  GREETINGS_SPOKEN_FALLBACK,
   INITIAL_TRANSACTIONS,
   INITIAL_REMINDERS,
   EDUCATIONAL_VIDEOS,
@@ -99,14 +100,14 @@ const TAB_SCENARIOS: Record<
         text: "Bhaiya 3 kilo chawal chahiye kitna hua?",
       },
       {
+        label: "Check Today's Loss or Profit",
+        badge: "Loss / Profit",
+        text: "Eeroju entha nashtam?",
+      },
+      {
         label: "Check Remaining Rice Stock",
         badge: "Stock Check",
         text: "How much rice stock is left?",
-      },
-      {
-        label: "Check Top Profitable Product",
-        badge: "Profit Query",
-        text: "Which was my most profitable item last week?",
       },
       {
         label: "Check Rahul & Akash Udhaar",
@@ -233,7 +234,7 @@ interface PendingConfirmation {
   question: Record<Language, string>;
 }
 
-const STORAGE_KEY = "voicemunshi_khata_v6";
+const STORAGE_KEY = "voicemunshi_khata_v7";
 
 export default function VoiceMunshiApp() {
   const [lang, setLang] = useState<Language>("te");
@@ -247,9 +248,13 @@ export default function VoiceMunshiApp() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [botReply, setBotReply] = useState(GREETINGS.te);
+  const [botSpokenFallback, setBotSpokenFallback] = useState(GREETINGS_SPOKEN_FALLBACK.te);
+  const [lastAllReplies, setLastAllReplies] = useState<Record<Language, string> | null>(null);
+  const [lastAllFallbacks, setLastAllFallbacks] = useState<Record<Language, string> | null>(null);
   const [customerBridgeBanner, setCustomerBridgeBanner] = useState<{
     lang: Language;
     text: string;
+    spokenText?: string;
   } | null>(null);
   const [confidence, setConfidence] = useState<number>(96);
   const [noiseAlert, setNoiseAlert] = useState(false);
@@ -288,8 +293,10 @@ export default function VoiceMunshiApp() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.lang) {
-          setLang(parsed.lang);
-          setBotReply(GREETINGS[parsed.lang as Language] || GREETINGS.te);
+          const savedLang = parsed.lang as Language;
+          setLang(savedLang);
+          setBotReply(GREETINGS[savedLang] || GREETINGS.te);
+          setBotSpokenFallback(GREETINGS_SPOKEN_FALLBACK[savedLang] || GREETINGS_SPOKEN_FALLBACK.te);
         }
         if (Array.isArray(parsed.transactions) && parsed.transactions.length > 0) {
           setTransactions(parsed.transactions);
@@ -325,23 +332,56 @@ export default function VoiceMunshiApp() {
     }
   }, [lang, transactions, reminders, unitCosts]);
 
+  // Smart TTS helper: uses native OS voice when available; falls back to full-sentence transliterated speech
+  // so Windows/Desktop browsers never skip Telugu/Tamil script and read only bare numbers!
+  const buildUtterance = (
+    nativeText: string,
+    targetLang: Language,
+    spokenFallbackText?: string
+  ): SpeechSynthesisUtterance => {
+    const utterance = new SpeechSynthesisUtterance();
+    const targetCode = LANGUAGE_LABELS[targetLang].ttsCode;
+    const voices = window.speechSynthesis.getVoices();
+    const matchingVoice = voices.find((v) =>
+      v.lang.toLowerCase().startsWith(targetCode.slice(0, 2).toLowerCase())
+    );
+
+    if (matchingVoice || voices.length === 0) {
+      utterance.voice = matchingVoice || null;
+      utterance.lang = targetCode;
+      utterance.text = nativeText.replace(/₹/g, " rupees ");
+    } else if (spokenFallbackText) {
+      const indianEnglishVoice =
+        voices.find((v) => v.lang.toLowerCase() === "en-in") ||
+        voices.find((v) => v.lang.toLowerCase().startsWith("en"));
+      if (indianEnglishVoice) {
+        utterance.voice = indianEnglishVoice;
+      }
+      utterance.lang = "en-IN";
+      utterance.text = spokenFallbackText;
+    } else {
+      utterance.lang = targetCode;
+      utterance.text = nativeText.replace(/₹/g, " rupees ");
+    }
+
+    utterance.rate = 0.95;
+    return utterance;
+  };
+
   const speakText = (
     text: string,
     targetLang: Language = lang,
-    followUp?: { lang: Language; text: string }
+    spokenFallbackText?: string,
+    followUp?: { lang: Language; text: string; spokenText?: string }
   ) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     try {
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = LANGUAGE_LABELS[targetLang].ttsCode;
-      utterance.rate = 0.95;
+      const utterance = buildUtterance(text, targetLang, spokenFallbackText);
       utterance.onstart = () => setIsSpeaking(true);
       utterance.onend = () => {
         if (followUp) {
-          const second = new SpeechSynthesisUtterance(followUp.text);
-          second.lang = LANGUAGE_LABELS[followUp.lang].ttsCode;
-          second.rate = 0.95;
+          const second = buildUtterance(followUp.text, followUp.lang, followUp.spokenText);
           second.onend = () => setIsSpeaking(false);
           second.onerror = () => setIsSpeaking(false);
           window.speechSynthesis.speak(second);
@@ -371,7 +411,7 @@ export default function VoiceMunshiApp() {
       osc.start();
       osc.stop(ctx.currentTime + 0.45);
     } catch {
-      // Silent fallback if audio context is restricted
+      // Silent fallback
     }
   };
 
@@ -428,17 +468,43 @@ export default function VoiceMunshiApp() {
     setSpeakerBlockedAlert(false);
     setPendingConfirmation(null);
     setCustomerBridgeBanner(null);
+    setLastAllReplies(null);
+    setLastAllFallbacks(null);
     setConfidence(96);
     setActiveTab("all");
     setBotReply(GREETINGS[lang]);
+    setBotSpokenFallback(GREETINGS_SPOKEN_FALLBACK[lang]);
   };
 
   const handleLanguageChange = (newLang: Language) => {
     setLang(newLang);
-    setCustomerBridgeBanner(null);
-    const welcome = GREETINGS[newLang];
-    setBotReply(welcome);
-    speakText(welcome, newLang);
+    if (lastAllReplies && lastAllFallbacks) {
+      setBotReply(lastAllReplies[newLang]);
+      setBotSpokenFallback(lastAllFallbacks[newLang]);
+      speakText(lastAllReplies[newLang], newLang, lastAllFallbacks[newLang]);
+    } else {
+      const welcome = GREETINGS[newLang];
+      const welcomeFb = GREETINGS_SPOKEN_FALLBACK[newLang];
+      setBotReply(welcome);
+      setBotSpokenFallback(welcomeFb);
+      speakText(welcome, newLang, welcomeFb);
+    }
+  };
+
+  // Selecting a target language in Customer Bridge immediately translates & speaks the current reply in that language too
+  const handleCustomerBridgeSelect = (newCustLang: Language | "auto") => {
+    setCustomerLang(newCustLang);
+    if (newCustLang !== "auto" && lastAllReplies && lastAllFallbacks) {
+      const banner = {
+        lang: newCustLang,
+        text: lastAllReplies[newCustLang],
+        spokenText: lastAllFallbacks[newCustLang],
+      };
+      setCustomerBridgeBanner(banner);
+      speakText(banner.text, banner.lang, banner.spokenText);
+    } else if (newCustLang === "auto") {
+      setCustomerBridgeBanner(null);
+    }
   };
 
   const normalizeLocalUnits = (rawText: string): { normalized: string; unitNote?: string } => {
@@ -477,13 +543,20 @@ export default function VoiceMunshiApp() {
       ta: "நீங்கள் 50 கிலோ அரிசி ₹2,200 க்கு வாங்கியதாகச் சொன்னீர்களா? உறுதிப்படுத்த பச்சை (Yes) அழுத்தவும் அல்லது மீண்டும் சொல்ல சிவப்பு (No) அழுத்தவும்.",
     };
 
+    const fallbackMap: Record<Language, string> = {
+      te: "Meeru 50 kilo biyyam 2200 rupayalaku konnaarani cheppaara? Yes leda No nokkandi.",
+      hi: "Kya aapne 50 kilo chawal 2200 rupaye mein kharidne ke liye kaha? Yes ya No dabayein.",
+      ta: "Neengal 50 kilo arisi 2200 roobaaikku vaangiyathaaga sonneergalaa? Yes allathu No azhuthavum.",
+    };
+
     setPendingConfirmation({
       spokenText,
       resolvedCommand: "50 kg rice konnanu for 2200 rupees",
       question: questionMap,
     });
     setBotReply(questionMap[lang]);
-    speakText(questionMap[lang], lang);
+    setBotSpokenFallback(fallbackMap[lang]);
+    speakText(questionMap[lang], lang, fallbackMap[lang]);
   };
 
   const handleConfirmUncertainty = (confirmed: boolean) => {
@@ -499,8 +572,14 @@ export default function VoiceMunshiApp() {
         hi: "ठीक है, दर्ज नहीं किया गया। कृपया माइक्रोफ़ोन दबाकर विवरण दोबारा बताएं।",
         ta: "சரி, பதிவு செய்யப்படவில்லை. தயவுசெய்து மைக்ரோஃபோனை அழுத்தி விவரங்களை மீண்டும் சொல்லுங்கள்.",
       };
+      const retryFb: Record<Language, string> = {
+        te: "Sare, namodu cheyaledu. Dayachesi microphone nokki vivaraalanu malli cheppandi.",
+        hi: "Thik hai, darj nahi kiya gaya. Kripya microphone dabakar vivaran dobara batayein.",
+        ta: "Sari, pathivu seyyappadavillai. Vivarangalai meendum sollungal.",
+      };
       setBotReply(retryMsg[lang]);
-      speakText(retryMsg[lang], lang);
+      setBotSpokenFallback(retryFb[lang]);
+      speakText(retryMsg[lang], lang, retryFb[lang]);
     }
   };
 
@@ -518,8 +597,14 @@ export default function VoiceMunshiApp() {
       hi: "सुरक्षा अलर्ट: यह पंजीकृत दुकान मालिक की आवाज़ नहीं है। ग्राहक या बाहरी व्यक्ति की बात खाते में दर्ज नहीं की गई।",
       ta: "பாதுகாப்பு எச்சரிக்கை: இது பதிவுசெய்யப்பட்ட உரிமையாளரின் குரல் அல்ல. வாடிக்கையாளர் பேச்சு கணக்கில் சேர்க்கப்படவில்லை.",
     };
+    const blockedFb: Record<Language, string> = {
+      te: "Hechharika: Idi dukaanam yajamaani gonthu kaadu. Customer maatalu khaathalo namodu cheyabadavu.",
+      hi: "Suraksha alert: Yeh dukaan maalik ki aawaaz nahi hai. Grahak ki baat khaate mein darj nahi ki gayi.",
+      ta: "Paathukaappu echarikkai: Ithu urimaiyaalar kural alla. Kanakkil serkkappadavillai.",
+    };
     setBotReply(blockedMsg[lang]);
-    speakText(blockedMsg[lang], lang);
+    setBotSpokenFallback(blockedFb[lang]);
+    speakText(blockedMsg[lang], lang, blockedFb[lang]);
   };
 
   const processCommand = (
@@ -549,8 +634,14 @@ export default function VoiceMunshiApp() {
         hi: "आसपास थोड़ा शोर है। कृपया फोन के करीब आकर संख्या दोबारा बताएं।",
         ta: "சுற்றிலும் சத்தம் அதிகமாக உள்ளது. தயவுசெய்து தொலைபேசிக்கு அருகில் வந்து எண்ணை மீண்டும் சொல்லுங்கள்.",
       };
+      const noiseFb: Record<Language, string> = {
+        te: "Chuttoo konchem shabdam ekkuvaga undi. Dayachesi phone ku daggaraga vachi sankhyanu malli cheppandi.",
+        hi: "Aaspaas thoda shor hai. Kripya phone ke kareeb aakar sankhya dobara batayein.",
+        ta: "Sutrilum satham athigamaaga ullathu. Ennai meendum sollungal.",
+      };
       setBotReply(noiseMsg[lang]);
-      speakText(noiseMsg[lang], lang);
+      setBotSpokenFallback(noiseFb[lang]);
+      speakText(noiseMsg[lang], lang, noiseFb[lang]);
       return;
     }
 
@@ -565,10 +656,8 @@ export default function VoiceMunshiApp() {
     }
 
     const { normalized, unitNote } = normalizeLocalUnits(spokenText);
-    const { json, shopkeeperReply, customerBridgeReply } = parseVoiceCommand(
-      normalized,
-      unitCosts,
-      {
+    const { json, shopkeeperReply, allReplies, spokenFallback, customerBridgeReply } =
+      parseVoiceCommand(normalized, unitCosts, {
         activeTab,
         shopkeeperLang: lang,
         customerLang,
@@ -581,8 +670,7 @@ export default function VoiceMunshiApp() {
         farmingSpend,
         reminders,
         transactions,
-      }
-    );
+      });
 
     const newTxs: Transaction[] = [];
 
@@ -655,9 +743,13 @@ export default function VoiceMunshiApp() {
     }
 
     const chosenShopReply = unitNote ? `${shopkeeperReply} (${unitNote})` : shopkeeperReply;
+    const chosenFallback = spokenFallback[lang];
     setBotReply(chosenShopReply);
+    setBotSpokenFallback(chosenFallback);
+    setLastAllReplies(allReplies);
+    setLastAllFallbacks(spokenFallback);
     setCustomerBridgeBanner(customerBridgeReply || null);
-    speakText(chosenShopReply, lang, customerBridgeReply);
+    speakText(chosenShopReply, lang, chosenFallback, customerBridgeReply);
   };
 
   const handleSpeakAnalyticsSummary = () => {
@@ -667,8 +759,14 @@ export default function VoiceMunshiApp() {
       hi: `आपकी कुल बिक्री ₹${totalSales} और शुद्ध लाभ ₹${totalNetProfit} है। सबसे अधिक मुनाफा देने वाला उत्पाद ${topProductName} है — इससे ₹${topProductProfit} का लाभ हुआ है। साथ ही इस सीज़न में खाद का खर्च ₹400 कम हुआ है।`,
       ta: `உங்கள் மொத்த விற்பனை ₹${totalSales} மற்றும் நிகர லாபம் ₹${totalNetProfit}. அதிக லாபம் தந்த பொருள் ${topProductName} — இதன் மூலம் ₹${topProductProfit} லாபம் கிடைத்துள்ளது. மேலும் இந்த பருவத்தில் உரச் செலவு ₹400 குறைந்துள்ளது.`,
     };
+    const analyticsFb: Record<Language, string> = {
+      te: `Mee prasthutha motham ammakalu ${totalSales} rupayalu, nikara laabham ${totalNetProfit} rupayalu. Athyadhika laabham thechhina vasthuvu ${topProductName}.`,
+      hi: `Aapki kul bikri ${totalSales} rupaye aur shuddh laabh ${totalNetProfit} rupaye hai. Sabse adhik munafa dene wala utpaad ${topProductName} hai.`,
+      ta: `Ungal motha virpanai ${totalSales} roobaai matrum nigara laabam ${totalNetProfit} roobaai.`,
+    };
     setBotReply(analyticsMsg[lang]);
-    speakText(analyticsMsg[lang], lang);
+    setBotSpokenFallback(analyticsFb[lang]);
+    speakText(analyticsMsg[lang], lang, analyticsFb[lang]);
   };
 
   const handleLogQuickLabour = () => {
@@ -696,11 +794,16 @@ export default function VoiceMunshiApp() {
         labourSpend + 400
       }.`,
     };
+    const fb: Record<Language, string> = {
+      te: `Eeroju 1 coolie vethanam 400 rupayalu namodu cheyabadindi. Motham coolie ${labourSpend + 400} rupayalu.`,
+      hi: `Aaj 1 mazdoor ki mazdoori 400 rupaye darj kar li gayi hai. Kul mazdoori ${labourSpend + 400} rupaye hai.`,
+      ta: `Indru 1 velaiyaal kooli 400 roobaai pathivu seyyappattullathu.`,
+    };
     setBotReply(msg[lang]);
-    speakText(msg[lang], lang);
+    setBotSpokenFallback(fb[lang]);
+    speakText(msg[lang], lang, fb[lang]);
   };
 
-  // Seamless, error-free voice activation across Chrome, Safari, and embedded WebViews
   const activateKeyboardFallback = () => {
     setIsListening(false);
     setLiveInterimText("");
@@ -780,7 +883,6 @@ export default function VoiceMunshiApp() {
         }
       };
 
-      // Gracefully hand off to the instant input bar without ever showing an error alert
       recognition.onerror = () => {
         activateKeyboardFallback();
       };
@@ -811,7 +913,12 @@ export default function VoiceMunshiApp() {
       hi: `नमस्ते ${rem.person} जी, आपका ${rem.amount} रुपये का उधार ${rem.dueWhen} चुकाना बाकी है।`,
       ta: `வணக்கம் ${rem.person}, உங்கள் ${rem.amount} ரூபாய் பாக்கியை ${rem.dueWhen} செலுத்தவும்.`,
     };
-    speakText(billMessage[lang], lang);
+    const billFb: Record<Language, string> = {
+      te: `${rem.person} gaariki namaskaram. Mee baaki ${rem.amount} rupayalu ${rem.dueWhen} chellinchavalasi undi.`,
+      hi: `Namaste ${rem.person} ji, aapka ${rem.amount} rupaye ka udhaar ${rem.dueWhen} chukana baaki hai.`,
+      ta: `Vanakkam ${rem.person}, ungal ${rem.amount} roobaai paakkiyai ${rem.dueWhen} seluthavum.`,
+    };
+    speakText(billMessage[lang], lang, billFb[lang]);
     setBillToast(`Voice bill played for ${rem.person} (₹${rem.amount})`);
     setTimeout(() => setBillToast(null), 4000);
   };
@@ -915,7 +1022,7 @@ export default function VoiceMunshiApp() {
           </div>
         </header>
 
-        {/* Main Workspace with Generous Breathing Space */}
+        {/* Main Workspace */}
         <main className="flex-1 space-y-6 px-5 pt-5">
           {/* Domain Navigation Tabs */}
           <nav className="grid grid-cols-5 gap-2">
@@ -976,13 +1083,15 @@ export default function VoiceMunshiApp() {
                   Audio {confidence}%
                 </span>
                 <button
-                  onClick={() => speakText(botReply, lang, customerBridgeBanner || undefined)}
+                  onClick={() =>
+                    speakText(botReply, lang, botSpokenFallback, customerBridgeBanner || undefined)
+                  }
                   className={`rounded-xl border p-2 transition ${
                     isSpeaking
                       ? "border-red-500 bg-red-600 text-white"
                       : "border-zinc-700/80 bg-zinc-800/90 text-zinc-200 hover:border-red-500/60"
                   }`}
-                  title="Replay Voice Reply"
+                  title="Replay Full Voice Reply"
                 >
                   <Volume2 className="h-4 w-4" />
                 </button>
@@ -999,7 +1108,7 @@ export default function VoiceMunshiApp() {
                 {(["auto", "hi", "te", "ta"] as const).map((cCode) => (
                   <button
                     key={cCode}
-                    onClick={() => setCustomerLang(cCode)}
+                    onClick={() => handleCustomerBridgeSelect(cCode)}
                     className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
                       customerLang === cCode
                         ? "bg-red-600 text-white"
@@ -1058,15 +1167,20 @@ export default function VoiceMunshiApp() {
                   <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 p-3.5 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                        Reply for Customer ({LANGUAGE_LABELS[customerBridgeBanner.lang].name})
+                        Translated Reply ({LANGUAGE_LABELS[customerBridgeBanner.lang].name})
                       </span>
                       <button
                         onClick={() =>
-                          speakText(customerBridgeBanner.text, customerBridgeBanner.lang)
+                          speakText(
+                            customerBridgeBanner.text,
+                            customerBridgeBanner.lang,
+                            customerBridgeBanner.spokenText
+                          )
                         }
                         className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/30 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-600/50 transition"
                       >
-                        <Volume2 className="h-3.5 w-3.5" /> Speak to Customer
+                        <Volume2 className="h-3.5 w-3.5" /> Speak in{" "}
+                        {LANGUAGE_LABELS[customerBridgeBanner.lang].name}
                       </button>
                     </div>
                     <p className="text-sm font-semibold text-emerald-100 leading-relaxed">
