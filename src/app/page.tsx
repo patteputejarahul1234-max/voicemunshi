@@ -234,7 +234,7 @@ interface PendingConfirmation {
   question: Record<Language, string>;
 }
 
-const STORAGE_KEY = "voicemunshi_khata_v7";
+const STORAGE_KEY = "voicemunshi_khata_v8";
 
 export default function VoiceMunshiApp() {
   const [lang, setLang] = useState<Language>("te");
@@ -332,8 +332,6 @@ export default function VoiceMunshiApp() {
     }
   }, [lang, transactions, reminders, unitCosts]);
 
-  // Smart TTS helper: uses native OS voice when available; falls back to full-sentence transliterated speech
-  // so Windows/Desktop browsers never skip Telugu/Tamil script and read only bare numbers!
   const buildUtterance = (
     nativeText: string,
     targetLang: Language,
@@ -491,7 +489,6 @@ export default function VoiceMunshiApp() {
     }
   };
 
-  // Selecting a target language in Customer Bridge immediately translates & speaks the current reply in that language too
   const handleCustomerBridgeSelect = (newCustLang: Language | "auto") => {
     setCustomerLang(newCustLang);
     if (newCustLang !== "auto" && lastAllReplies && lastAllFallbacks) {
@@ -607,7 +604,7 @@ export default function VoiceMunshiApp() {
     speakText(blockedMsg[lang], lang, blockedFb[lang]);
   };
 
-  const processCommand = (
+  const processCommand = async (
     spokenText: string,
     simulatedConfidence = 94,
     isOwnerVerified = true,
@@ -656,22 +653,22 @@ export default function VoiceMunshiApp() {
     }
 
     const { normalized, unitNote } = normalizeLocalUnits(spokenText);
-    const { json, shopkeeperReply, allReplies, spokenFallback, customerBridgeReply } =
-      parseVoiceCommand(normalized, unitCosts, {
-        activeTab,
-        shopkeeperLang: lang,
-        customerLang,
-        totalSales,
-        totalExpenditure,
-        totalNetProfit,
-        topProductName,
-        topProductProfit,
-        labourSpend,
-        farmingSpend,
-        reminders,
-        transactions,
-      });
+    const localResult = parseVoiceCommand(normalized, unitCosts, {
+      activeTab,
+      shopkeeperLang: lang,
+      customerLang,
+      totalSales,
+      totalExpenditure,
+      totalNetProfit,
+      topProductName,
+      topProductProfit,
+      labourSpend,
+      farmingSpend,
+      reminders,
+      transactions,
+    });
 
+    const { json } = localResult;
     const newTxs: Transaction[] = [];
 
     if (json.purchase) {
@@ -742,14 +739,58 @@ export default function VoiceMunshiApp() {
       setActiveTab("education");
     }
 
-    const chosenShopReply = unitNote ? `${shopkeeperReply} (${unitNote})` : shopkeeperReply;
-    const chosenFallback = spokenFallback[lang];
+    // Call /api/munshi so any open-ended question or doubt gets a live AI + ledger answer
+    let finalResult = localResult;
+    if (isOnline && newTxs.length === 0 && !json.reminder) {
+      try {
+        setVoiceStatusHint("Analyzing live ledger for your question...");
+        const res = await fetch("/api/munshi", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rawInput: spokenText,
+            activeTab,
+            shopkeeperLang: lang,
+            customerLang,
+            ledgerSnapshot: {
+              totalSales,
+              todaySales,
+              totalExpenditure,
+              totalNetProfit,
+              topProductName,
+              topProductProfit,
+              labourSpend,
+              farmingSpend,
+              unitCosts,
+              reminders,
+              recentTransactions: transactions.slice(0, 10),
+            },
+            fallbackResult: localResult,
+          }),
+        });
+        if (res.ok) {
+          const aiData = await res.json();
+          if (aiData?.shopkeeperReply) {
+            finalResult = aiData;
+          }
+        }
+      } catch {
+        // Use localResult seamlessly if offline
+      } finally {
+        setVoiceStatusHint(null);
+      }
+    }
+
+    const chosenShopReply = unitNote
+      ? `${finalResult.shopkeeperReply} (${unitNote})`
+      : finalResult.shopkeeperReply;
+    const chosenFallback = finalResult.spokenFallback[lang];
     setBotReply(chosenShopReply);
     setBotSpokenFallback(chosenFallback);
-    setLastAllReplies(allReplies);
-    setLastAllFallbacks(spokenFallback);
-    setCustomerBridgeBanner(customerBridgeReply || null);
-    speakText(chosenShopReply, lang, chosenFallback, customerBridgeReply);
+    setLastAllReplies(finalResult.allReplies);
+    setLastAllFallbacks(finalResult.spokenFallback);
+    setCustomerBridgeBanner(finalResult.customerBridgeReply || null);
+    speakText(chosenShopReply, lang, chosenFallback, finalResult.customerBridgeReply);
   };
 
   const handleSpeakAnalyticsSummary = () => {
