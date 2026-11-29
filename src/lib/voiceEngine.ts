@@ -70,9 +70,9 @@ export const LANGUAGE_LABELS: Record<Language, { name: string; native: string; t
 };
 
 export const GREETINGS: Record<Language, string> = {
-  te: "నమస్కారం! మైక్రోఫోన్ నొక్కి మీ కొనుగోలు, అమ్మకం లేదా కస్టమర్ ప్రశ్న చెప్పండి.",
-  hi: "नमस्कार! माइक्रोफ़ोन दबाएं और अपनी खरीद, बिक्री या ग्राहक का सवाल बोलें।",
-  ta: "வணக்கம்! மைக்ரோஃபோனை அழுத்தி உங்கள் கொள்முதல், விற்பனை அல்லது வாடிக்கையாளர் கேள்வியைச் சொல்லுங்கள்.",
+  te: "నమస్కారం! మైక్రోఫోన్ నొక్కి మీ కొనుగోలు, అమ్మకం, లాభనష్టాలు లేదా కస్టమర్ ప్రశ్న చెప్పండి.",
+  hi: "नमस्कार! माइक्रोफ़ोन दबाएं और अपनी खरीद, बिक्री, लाभ-हानि या ग्राहक का सवाल बोलें।",
+  ta: "வணக்கம்! மைக்ரோஃபோனை அழுத்தி உங்கள் கொள்முதல், விற்பனை, லாப-நஷ்டம் அல்லது வாடிக்கையாளர் கேள்வியைச் சொல்லுங்கள்.",
 };
 
 export const INITIAL_TRANSACTIONS: Transaction[] = [
@@ -185,20 +185,19 @@ export const EDUCATIONAL_VIDEOS: EducationalVideo[] = [
   },
 ];
 
-// Auto-detect whether speaker/customer used Hindi, Tamil, or Telugu (script or romanized keywords)
 export function detectSpokenLanguage(rawInput: string, fallbackLang: Language): Language {
   if (/[\u0900-\u097F]/.test(rawInput)) return "hi";
   if (/[\u0B80-\u0BFF]/.test(rawInput)) return "ta";
   if (/[\u0C00-\u0C7F]/.test(rawInput)) return "te";
 
   const lower = rawInput.toLowerCase();
-  if (/\b(chahiye|kitna|kitne|bhaiya|de\s*do|dedo|chawal|aata|cheeni|becha|kharida|kya|hai|rupaye)\b/.test(lower)) {
+  if (/\b(chahiye|kitna|kitne|bhaiya|de\s*do|dedo|chawal|aata|cheeni|becha|kharida|kya|hai|rupaye|nuksan|ghata)\b/.test(lower)) {
     return "hi";
   }
-  if (/\b(vendum|evvalavu|anna|kodu|arisi|thakkali|vengayam|vanginen|vitren|irukku|enna)\b/.test(lower)) {
+  if (/\b(vendum|evvalavu|anna|kodu|arisi|thakkali|vengayam|vanginen|vitren|irukku|enna|izhappu)\b/.test(lower)) {
     return "ta";
   }
-  if (/\b(kavali|entha|anna|ivvandi|biyyam|konnanu|ammanu|undi|emi)\b/.test(lower)) {
+  if (/\b(kavali|entha|anna|ivvandi|biyyam|konnanu|ammanu|undi|emi|eroju|eeroju|nashtam|nashta|labham)\b/.test(lower)) {
     return "te";
   }
   return fallbackLang;
@@ -308,7 +307,13 @@ export function normalizeMixedLanguage(rawInput: string): string {
   text = text.replace(/(?:రాహుల్|राहुल|ராகுல்)/gi, "rahul");
   text = text.replace(/(?:ఆకాష్|आकाश|ஆகாஷ்)/gi, "akash");
 
-  // Specific Question Intents
+  // Loss / Deficit Intents (including ASR misrecognitions like "nashta poem" / "loose")
+  text = text.replace(
+    /(?:nashtam|nashta\s*poem|nashta|nuksan|ghata|izhappu|deficit|losses|loss|loose|lost|నష్టం|నష్టపోయాం|नुकसान|घाटा|நஷ்டம்|இழப்பு)/gi,
+    " loss_query "
+  );
+
+  // Time & Specific Question Intents
   text = text.replace(
     /(?:stock|available|left|remaining|inventory|baki\s*stock|నిల్వ\s*ఉంది|स्टॉक|बाकी\s*है|இருப்பு)/gi,
     "stock_query"
@@ -318,7 +323,7 @@ export function normalizeMixedLanguage(rawInput: string): string {
     "balance_query"
   );
   text = text.replace(/(?:repu|kal|nalai|టుమారో|రేపు|कल|நாளை)/gi, "tomorrow");
-  text = text.replace(/(?:ee roju|eeroju|aaj|indru|టుడే|ఈరోజు|ఈ రోజు|आज|இன்று)/gi, "today");
+  text = text.replace(/(?:ee\s*roju|eeroju|eroju|aaj|indru|టుడే|ఈరోజు|ఈ రోజు|आज|இன்று)/gi, "today");
   text = text.replace(/(?:labham|munafa|laabam|earnings|income|లాభం|ఆదాయం|मुनाफा|लाभ|லாபம்)/gi, "profit");
   text = text.replace(/(?:kharchu|expense|expenditure|spend|spent|cost|ఖర్చు|खर्च|செலவு)/gi, "expense");
   text = text.replace(/(?:sales?|amakaalu|vikray|వிற்பனை|అమ్మకాలు|बिक्री)/gi, "sales");
@@ -377,6 +382,26 @@ export function parseVoiceCommand(
   const activeUnitCost = unitCostMap[item] || (item === "Tomato" ? 24 : 44);
   const sellingRate = Math.round(activeUnitCost * 1.18);
 
+  const liveTxs = ctx?.transactions ?? INITIAL_TRANSACTIONS;
+  const liveReminders = ctx?.reminders ?? INITIAL_REMINDERS;
+  const currentTab = ctx?.activeTab ?? "all";
+  const isTodayOnly = normalized.includes("today");
+
+  // Compute Tab-Scoped & Time-Scoped Metrics so every section answers strictly for its own domain
+  const retailTxs = liveTxs.filter((t) => t.category === "retail");
+  const shopSales = retailTxs
+    .filter((t) => t.type === "sale" && (!isTodayOnly || t.dateLabel.startsWith("Today")))
+    .reduce((s, t) => s + t.amount, 0);
+  const shopPurchases = retailTxs
+    .filter((t) => t.type === "purchase" && (!isTodayOnly || t.dateLabel.startsWith("Today")))
+    .reduce((s, t) => s + t.amount, 0);
+  const shopProfit = retailTxs
+    .filter((t) => t.type === "sale" && (!isTodayOnly || t.dateLabel.startsWith("Today")))
+    .reduce((s, t) => s + t.profit, 0);
+  const shopLoss = retailTxs
+    .filter((t) => t.type === "sale" && t.profit < 0 && (!isTodayOnly || t.dateLabel.startsWith("Today")))
+    .reduce((s, t) => s + Math.abs(t.profit), 0);
+
   const liveSales = ctx?.totalSales ?? 3300;
   const liveProfit = ctx?.totalNetProfit ?? 940;
   const liveExpense = ctx?.totalExpenditure ?? 4400;
@@ -384,10 +409,7 @@ export function parseVoiceCommand(
   const liveTopProfit = ctx?.topProductProfit ?? 640;
   const liveLabour = ctx?.labourSpend ?? 800;
   const liveFarming = ctx?.farmingSpend ?? 1400;
-  const liveReminders = ctx?.reminders ?? INITIAL_REMINDERS;
-  const liveTxs = ctx?.transactions ?? INITIAL_TRANSACTIONS;
   const totalUdhaar = liveReminders.reduce((sum, r) => sum + r.amount, 0);
-  const currentTab = ctx?.activeTab ?? "all";
 
   // 1. CROSS-LANGUAGE CUSTOMER BRIDGE
   const isCrossLanguageCustomer =
@@ -400,7 +422,8 @@ export function parseVoiceCommand(
       normalized.includes("howmuch") ||
       normalized.includes("stock_query")) &&
     !normalized.includes("bought") &&
-    !normalized.includes("sold")
+    !normalized.includes("sold") &&
+    !normalized.includes("loss_query")
   ) {
     const qtyMatch = normalized.match(/(\d+)\s*kg/i);
     const qty = qtyMatch ? Number(qtyMatch[1]) : 1;
@@ -514,10 +537,18 @@ export function parseVoiceCommand(
     }
 
     if (json.sale && !json.purchase && !json.reminder) {
+      const isLossSale = json.sale.profit < 0;
+      const absVal = Math.abs(json.sale.profit);
       const replyMap: Record<Language, string> = {
-        te: `${json.sale.quantityKg} కిలోల ${itemLabelShop} ₹${json.sale.amount} కు అమ్మకం నమోదైంది. ఈ అమ్మకంపై మీకు ₹${json.sale.profit} లాభం వచ్చింది.`,
-        hi: `${json.sale.quantityKg} किलो ${itemLabelShop} ₹${json.sale.amount} में बिक्री दर्ज हो गई है। इस पर आपको ₹${json.sale.profit} का लाभ हुआ है।`,
-        ta: `${json.sale.quantityKg} கிலோ ${itemLabelShop} ₹${json.sale.amount} க்கு விற்பனை பதிவானது. இதில் உங்களுக்கு ₹${json.sale.profit} லாபம் கிடைத்துள்ளது.`,
+        te: isLossSale
+          ? `${json.sale.quantityKg} కిలోల ${itemLabelShop} ₹${json.sale.amount} కు అమ్మకం నమోదైంది. ఈ అమ్మకంపై ₹${absVal} నష్టం వచ్చింది.`
+          : `${json.sale.quantityKg} కిలోల ${itemLabelShop} ₹${json.sale.amount} కు అమ్మకం నమోదైంది. ఈ అమ్మకంపై మీకు ₹${absVal} లాభం వచ్చింది.`,
+        hi: isLossSale
+          ? `${json.sale.quantityKg} किलो ${itemLabelShop} ₹${json.sale.amount} में बिक्री दर्ज हुई। इस पर ₹${absVal} का नुकसान हुआ है।`
+          : `${json.sale.quantityKg} किलो ${itemLabelShop} ₹${json.sale.amount} में बिक्री दर्ज हो गई है। इस पर आपको ₹${absVal} का लाभ हुआ है।`,
+        ta: isLossSale
+          ? `${json.sale.quantityKg} கிலோ ${itemLabelShop} ₹${json.sale.amount} க்கு விற்பனை பதிவானது. இதில் ₹${absVal} நஷ்டம் ஏற்பட்டுள்ளது.`
+          : `${json.sale.quantityKg} கிலோ ${itemLabelShop} ₹${json.sale.amount} க்கு விற்பனை பதிவானது. இதில் உங்களுக்கு ₹${absVal} லாபம் கிடைத்துள்ளது.`,
       };
       return {
         json,
@@ -547,7 +578,74 @@ export function parseVoiceCommand(
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6A. Stock / Inventory Query
+  // 6A. LOSS / DEFICIT QUERY ("eroju entha nashtam" / "how much loss today")
+  if (normalized.includes("loss_query")) {
+    actions.push("query_analytics");
+    json.analyticsQuery = isTodayOnly ? "today_loss" : "total_loss";
+
+    if (currentTab === "farming") {
+      const replyMap: Record<Language, string> = {
+        te: `వ్యవసాయ విభాగంలో ఎలాంటి నష్టం లేదు. పైగా గత సీజన్‌తో పోలిస్తే ఈ సీజన్‌లో ఎరువులపై ₹400 ఆదా అయింది (మొత్తం ఖర్చు ₹${liveFarming}).`,
+        hi: `खेती में कोई नुकसान नहीं हुआ है। बल्कि पिछले सीज़न की तुलना में इस सीज़न में खाद पर ₹400 की बचत हुई है (कुल खर्च ₹${liveFarming})।`,
+        ta: `விவசாயப் பிரிவில் எந்த நஷ்டமும் இல்லை. மாறாக கடந்த பருவத்தை விட உரச் செலவில் ₹400 சேமிக்கப்பட்டுள்ளது (மொத்த செலவு ₹${liveFarming}).`,
+      };
+      return { json, shopkeeperReply: replyMap[shopkeeperLang] };
+    }
+
+    if (currentTab === "labour") {
+      const replyMap: Record<Language, string> = {
+        te: `కూలీ విభాగంలో అదనపు నష్టం ఏమీ లేదు. ఇప్పటివరకు వేతనాల కోసం ₹${liveLabour} చెల్లించబడింది.`,
+        hi: `मज़दूरी में कोई अतिरिक्त नुकसान नहीं है। अब तक मज़दूरी के रूप में ₹${liveLabour} का भुगतान किया गया है।`,
+        ta: `வேலையாட்கள் பிரிவில் கூடுதல் நஷ்டம் இல்லை. இதுவரை கூலியாக ₹${liveLabour} வழங்கப்பட்டுள்ளது.`,
+      };
+      return { json, shopkeeperReply: replyMap[shopkeeperLang] };
+    }
+
+    // Shop / All loss calculation
+    if (shopLoss > 0) {
+      const replyMap: Record<Language, string> = {
+        te: isTodayOnly
+          ? `ఈరోజు దుకాణంలో ₹${shopLoss} నష్టం నమోదైంది (ఈరోజు అమ్మకాలు ₹${shopSales}).`
+          : `దుకాణంలో మొత్తం ₹${shopLoss} నష్టం నమోదైంది.`,
+        hi: isTodayOnly
+          ? `आज दुकान में ₹${shopLoss} का नुकसान दर्ज हुआ है (आज की बिक्री ₹${shopSales})।`
+          : `दुकान में कुल ₹${shopLoss} का नुकसान दर्ज हुआ है।`,
+        ta: isTodayOnly
+          ? `இன்று கடையில் ₹${shopLoss} நஷ்டம் பதிவாகியுள்ளது (இன்றைய விற்பனை ₹${shopSales}).`
+          : `கடையில் மொத்தம் ₹${shopLoss} நஷ்டம் பதிவாகியுள்ளது.`,
+      };
+      return { json, shopkeeperReply: replyMap[shopkeeperLang] };
+    }
+
+    // Zero loss -> report exact ₹0 loss + actual profit!
+    const displayProfit = isTodayOnly ? shopProfit : liveProfit;
+    const replyMap: Record<Language, string> = {
+      te: isTodayOnly
+        ? `ఈరోజు మీ దుకాణంలో ఎలాంటి నష్టం (₹0 Loss) లేదు! ${
+            displayProfit > 0
+              ? `ఈరోజు అమ్మకాలపై మీకు ₹${displayProfit} నికర లాభం వచ్చింది.`
+              : `ఈరోజు కొత్త అమ్మకాలు ఇంకా నమోదు కాలేదు (మొత్తం నికర లాభం ₹${liveProfit}).`
+          }`
+        : `మీ దుకాణంలో ఎలాంటి నష్టం (₹0 Loss) లేదు! మొత్తం అమ్మకాలు ₹${liveSales} పై మీకు +₹${liveProfit} నికర లాభం వచ్చింది.`,
+      hi: isTodayOnly
+        ? `आज आपकी दुकान में कोई नुकसान (₹0 Loss) नहीं हुआ है! ${
+            displayProfit > 0
+              ? `आज की बिक्री पर आपको ₹${displayProfit} का शुद्ध लाभ हुआ है।`
+              : `आज कोई नई बिक्री दर्ज नहीं हुई है (कुल शुद्ध लाभ ₹${liveProfit})।`
+          }`
+        : `आपकी दुकान में कोई नुकसान (₹0 Loss) नहीं है! कुल बिक्री ₹${liveSales} पर आपको +₹${liveProfit} का शुद्ध लाभ हुआ है।`,
+      ta: isTodayOnly
+        ? `இன்று உங்கள் கடையில் எந்த நஷ்டமும் (₹0 Loss) இல்லை! ${
+            displayProfit > 0
+              ? `இன்றைய விற்பனையில் உங்களுக்கு ₹${displayProfit} நிகர லாபம் கிடைத்துள்ளது.`
+              : `இன்று புதிய விற்பனை எதுவும் பதிவாகவில்லை (மொத்த நிகர லாபம் ₹${liveProfit}).`
+          }`
+        : `உங்கள் கடையில் எந்த நஷ்டமும் (₹0 Loss) இல்லை! மொத்த விற்பனை ₹${liveSales} மூலம் +₹${liveProfit} நிகர லாபம் கிடைத்துள்ளது.`,
+    };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
+  }
+
+  // 6B. Stock / Inventory Query
   if (normalized.includes("stock_query")) {
     const boughtQty = liveTxs
       .filter((t) => t.type === "purchase" && t.item.toLowerCase().includes(detectedItemRaw))
@@ -567,31 +665,35 @@ export function parseVoiceCommand(
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6B. Labour Query
-  if (normalized.includes("labour")) {
+  // 6C. Labour Query (Explicit or Active Labour Tab)
+  if (normalized.includes("labour") || (currentTab === "labour" && normalized.includes("howmuch"))) {
     actions.push("query_analytics");
     json.analyticsQuery = "labour";
     const replyMap: Record<Language, string> = {
-      te: `కూలీ వేతనాల కోసం ఇప్పటివరకు మొత్తం ₹${liveLabour} చెల్లించబడింది (రోజువారీ వేతనం ₹400).`,
-      hi: `मज़दूरी के लिए अब तक कुल ₹${liveLabour} का भुगतान किया गया है (दैनिक मज़दूरी ₹400)।`,
-      ta: `வேலையாட்கள் கூலிக்காக இதுவரை மொத்தம் ₹${liveLabour} வழங்கப்பட்டுள்ளது (தினக்கூலி ₹400).`,
+      te: `కూలీ విభాగంలో ఇప్పటివరకు మొత్తం ₹${liveLabour} వేతనాలు చెల్లించబడ్డాయి (రోజువారీ వేతనం ₹400).`,
+      hi: `मज़दूरी अनुभाग में अब तक कुल ₹${liveLabour} का भुगतान किया गया है (दैनिक मज़दूरी ₹400)।`,
+      ta: `வேலையாட்கள் பிரிவில் இதுவரை மொத்தம் ₹${liveLabour} கூலி வழங்கப்பட்டுள்ளது (தினக்கூலி ₹400).`,
     };
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6C. Fertilizer / Season Comparison Query
-  if (normalized.includes("fertilizer") || normalized.includes("season")) {
+  // 6D. Fertilizer / Season / Farm Tab Query
+  if (
+    normalized.includes("fertilizer") ||
+    normalized.includes("season") ||
+    (currentTab === "farming" && (normalized.includes("howmuch") || normalized.includes("expense")))
+  ) {
     actions.push("query_analytics");
     json.analyticsQuery = "fertilizer";
     const replyMap: Record<Language, string> = {
-      te: `గత సీజన్‌తో పోలిస్తే ఈ సీజన్‌లో మీరు ఎరువులపై ₹400 తక్కువ ఖర్చు చేశారు (ప్రస్తుత వ్యవసాయ ఖర్చు ₹${liveFarming}).`,
-      hi: `पिछले सीज़न की तुलना में इस सीज़न में आपने खाद पर ₹400 कम खर्च किए हैं (वर्तमान कृषि खर्च ₹${liveFarming})।`,
-      ta: `கடந்த பருவத்தை விட இந்த பருவத்தில் உரத்திற்கு ₹400 குறைவாக செலவிட்டுள்ளீர்கள் (தற்போதைய விவசாயச் செலவு ₹${liveFarming}).`,
+      te: `వ్యవసాయ విభాగంలో ఈ సీజన్ ఎరువుల ఖర్చు ₹${liveFarming} — గత సీజన్‌తో పోలిస్తే మీరు ₹400 తక్కువ ఖర్చు చేశారు.`,
+      hi: `खेती अनुभाग में इस सीज़न का खाद खर्च ₹${liveFarming} है — पिछले सीज़न की तुलना में आपने ₹400 कम खर्च किए हैं।`,
+      ta: `விவசாயப் பிரிவில் இந்த பருவ உரச் செலவு ₹${liveFarming} — கடந்த பருவத்தை விட ₹400 குறைவாக செலவிட்டுள்ளீர்கள்.`,
     };
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6D. Profit / Best Item Query
+  // 6E. Profit / Best Item Query
   if (
     normalized.includes("profit") ||
     normalized.includes("best") ||
@@ -600,27 +702,41 @@ export function parseVoiceCommand(
   ) {
     actions.push("query_analytics");
     json.analyticsQuery = "profit";
+    const targetProfit = isTodayOnly ? shopProfit : liveProfit;
     const replyMap: Record<Language, string> = {
-      te: `మీకు అత్యధికంగా ${liveTopProduct} నుండి ₹${liveTopProfit} లాభం వచ్చింది. మొత్తం నికర లాభం ₹${liveProfit} గా ఉంది.`,
-      hi: `आपको सबसे ज्यादा ${liveTopProduct} से ₹${liveTopProfit} का मुनाफा हुआ है। कुल शुद्ध लाभ ₹${liveProfit} है।`,
-      ta: `உங்களுக்கு அதிகபட்சமாக ${liveTopProduct} மூலம் ₹${liveTopProfit} லாபம் கிடைத்துள்ளது. மொத்த நிகர லாபம் ₹${liveProfit} ஆகும்.`,
+      te: isTodayOnly
+        ? `ఈరోజు దుకాణంలో ₹${targetProfit} లాభం వచ్చింది. మొత్తం నికర లాభం ₹${liveProfit} (అత్యధిక లాభం ${liveTopProduct}: ₹${liveTopProfit}).`
+        : `మీకు అత్యధికంగా ${liveTopProduct} నుండి ₹${liveTopProfit} లాభం వచ్చింది. దుకాణం మొత్తం నికర లాభం ₹${liveProfit} గా ఉంది.`,
+      hi: isTodayOnly
+        ? `आज दुकान में ₹${targetProfit} का लाभ हुआ है। कुल शुद्ध लाभ ₹${liveProfit} है (सबसे अधिक मुनाफा ${liveTopProduct}: ₹${liveTopProfit})।`
+        : `आपको सबसे ज्यादा ${liveTopProduct} से ₹${liveTopProfit} का मुनाफा हुआ है। दुकान का कुल शुद्ध लाभ ₹${liveProfit} है।`,
+      ta: isTodayOnly
+        ? `இன்று கடையில் ₹${targetProfit} லாபம் கிடைத்துள்ளது. மொத்த நிகர லாபம் ₹${liveProfit} (அதிக லாபம் ${liveTopProduct}: ₹${liveTopProfit}).`
+        : `உங்களுக்கு அதிகபட்சமாக ${liveTopProduct} மூலம் ₹${liveTopProfit} லாபம் கிடைத்துள்ளது. கடையின் மொத்த நிகர லாபம் ₹${liveProfit}.`,
     };
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6E. Total Sales Query
+  // 6F. Total Sales Query
   if (normalized.includes("sales")) {
     actions.push("query_analytics");
     json.analyticsQuery = "sales";
+    const targetSales = isTodayOnly ? shopSales : liveSales;
     const replyMap: Record<Language, string> = {
-      te: `మీ దుకాణంలో ఇప్పటివరకు మొత్తం అమ్మకాలు ₹${liveSales} నమోదయ్యాయి (నికర లాభం ₹${liveProfit}).`,
-      hi: `आपकी दुकान में अब तक कुल बिक्री ₹${liveSales} दर्ज हुई है (शुद्ध लाभ ₹${liveProfit})।`,
-      ta: `உங்கள் கடையில் இதுவரை மொத்த விற்பனை ₹${liveSales} பதிவாகியுள்ளது (நிகர லாபம் ₹${liveProfit}).`,
+      te: isTodayOnly
+        ? `ఈరోజు దుకాణంలో ₹${targetSales} అమ్మకాలు నమోదయ్యాయి (మొత్తం అమ్మకాలు ₹${liveSales}).`
+        : `మీ దుకాణంలో ఇప్పటివరకు మొత్తం అమ్మకాలు ₹${liveSales} నమోదయ్యాయి (నికర లాభం ₹${liveProfit}).`,
+      hi: isTodayOnly
+        ? `आज दुकान में ₹${targetSales} की बिक्री दर्ज हुई है (कुल बिक्री ₹${liveSales})।`
+        : `आपकी दुकान में अब तक कुल बिक्री ₹${liveSales} दर्ज हुई है (शुद्ध लाभ ₹${liveProfit})।`,
+      ta: isTodayOnly
+        ? `இன்று கடையில் ₹${targetSales} விற்பனை பதிவாகியுள்ளது (மொத்த விற்பனை ₹${liveSales}).`
+        : `உங்கள் கடையில் இதுவரை மொத்த விற்பனை ₹${liveSales} பதிவாகியுள்ளது (நிகர லாபம் ₹${liveProfit}).`,
     };
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6F. Price / Rate Query
+  // 6G. Price / Rate Query
   if (normalized.includes("price")) {
     actions.push("query_analytics");
     json.analyticsQuery = "price";
@@ -632,7 +748,7 @@ export function parseVoiceCommand(
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6G. Educational Video Query
+  // 6H. Educational Video Query
   if (
     normalized.includes("curl") ||
     normalized.includes("twisted") ||
@@ -641,7 +757,8 @@ export function parseVoiceCommand(
     normalized.includes("vegetables") ||
     normalized.includes("tomato") ||
     normalized.includes("video") ||
-    normalized.includes("why")
+    normalized.includes("why") ||
+    currentTab === "education"
   ) {
     actions.push("search_video");
     json.videoQuery = normalized;
@@ -653,57 +770,56 @@ export function parseVoiceCommand(
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6H. Net Balance Query
+  // 6I. Net Balance Query
   if (normalized.includes("balance_query")) {
-    const netCashflow = liveSales - liveExpense;
     actions.push("query_analytics");
     json.analyticsQuery = "balance";
     const replyMap: Record<Language, string> = {
-      te: `మొత్తం అమ్మకాలు ₹${liveSales}, మొత్తం ఖర్చులు ₹${liveExpense}, నికర లాభం ₹${liveProfit}, మరియు కస్టమర్ల నుండి రావాల్సిన బాకీ ₹${totalUdhaar} (నికర నగదు వ్యత్యాసం ₹${netCashflow}).`,
-      hi: `कुल बिक्री ₹${liveSales}, कुल खर्च ₹${liveExpense}, शुद्ध लाभ ₹${liveProfit}, और कुल बकाया ₹${totalUdhaar} है।`,
-      ta: `மொத்த விற்பனை ₹${liveSales}, மொத்த செலவு ₹${liveExpense}, நிகர லாபம் ₹${liveProfit}, மற்றும் வரவேண்டிய பாக்கி ₹${totalUdhaar}.`,
+      te:
+        currentTab === "retail"
+          ? `దుకాణం అమ్మకాలు ₹${liveSales}, కొనుగోలు ఖర్చు ₹${shopPurchases}, నికర లాభం ₹${liveProfit}, మరియు కస్టమర్ల బాకీ ₹${totalUdhaar}.`
+          : `మొత్తం అమ్మకాలు ₹${liveSales}, మొత్తం ఖర్చులు ₹${liveExpense}, నికర లాభం ₹${liveProfit}, మరియు కస్టమర్ల బాకీ ₹${totalUdhaar}.`,
+      hi:
+        currentTab === "retail"
+          ? `दुकान की बिक्री ₹${liveSales}, खरीद खर्च ₹${shopPurchases}, शुद्ध लाभ ₹${liveProfit}, और कुल बकाया ₹${totalUdhaar} है।`
+          : `कुल बिक्री ₹${liveSales}, कुल खर्च ₹${liveExpense}, शुद्ध लाभ ₹${liveProfit}, और कुल बकाया ₹${totalUdhaar} है।`,
+      ta:
+        currentTab === "retail"
+          ? `கடை விற்பனை ₹${liveSales}, கொள்முதல் செலவு ₹${shopPurchases}, நிகர லாபம் ₹${liveProfit}, மற்றும் வரவேண்டிய பாக்கி ₹${totalUdhaar}.`
+          : `மொத்த விற்பனை ₹${liveSales}, மொத்த செலவு ₹${liveExpense}, நிகர லாபம் ₹${liveProfit}, மற்றும் வரவேண்டிய பாக்கி ₹${totalUdhaar}.`,
     };
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6I. Expenditure Query (Tab-aware)
+  // 6J. Expenditure Query (Strictly Tab-Scoped)
   if (normalized.includes("expense") || normalized.includes("howmuch")) {
     actions.push("query_analytics");
     json.analyticsQuery = "expense";
 
-    if (currentTab === "labour") {
+    if (currentTab === "retail") {
       const replyMap: Record<Language, string> = {
-        te: `కూలీ విభాగంలో ఇప్పటివరకు మొత్తం ₹${liveLabour} వేతనాలు చెల్లించబడ్డాయి.`,
-        hi: `मज़दूरी अनुभाग में अब तक कुल ₹${liveLabour} का भुगतान किया गया है।`,
-        ta: `வேலையாட்கள் பிரிவில் இதுவரை மொத்தம் ₹${liveLabour} கூலி வழங்கப்பட்டுள்ளது.`,
-      };
-      return { json, shopkeeperReply: replyMap[shopkeeperLang] };
-    }
-
-    if (currentTab === "farming") {
-      const replyMap: Record<Language, string> = {
-        te: `వ్యవసాయ విభాగంలో ఈ సీజన్ ఎరువుల ఖర్చు ₹${liveFarming} (గత సీజన్ కంటే ₹400 తక్కువ).`,
-        hi: `खेती अनुभाग में इस सीज़न का खाद खर्च ₹${liveFarming} है (पिछले सीज़न से ₹400 कम)।`,
-        ta: `விவசாயப் பிரிவில் இந்த பருவ உரச் செலவு ₹${liveFarming} (கடந்த பருவத்தை விட ₹400 குறைவு).`,
+        te: `దుకాణం సరుకు కొనుగోలు ఖర్చు ₹${shopPurchases} (మొత్తం అమ్మకాలు ₹${liveSales}, నికర లాభం ₹${liveProfit}).`,
+        hi: `दुकान में सामान खरीदने का खर्च ₹${shopPurchases} है (कुल बिक्री ₹${liveSales}, शुद्ध लाभ ₹${liveProfit})।`,
+        ta: `கடையில் சரக்கு வாங்கிய செலவு ₹${shopPurchases} (மொத்த விற்பனை ₹${liveSales}, நிகர லாபம் ₹${liveProfit}).`,
       };
       return { json, shopkeeperReply: replyMap[shopkeeperLang] };
     }
 
     const replyMap: Record<Language, string> = {
-      te: `మీ మొత్తం ఖర్చులు ₹${liveExpense} (బియ్యం ₹2,200, ఎరువులు ₹${liveFarming}, కూలీ ₹${liveLabour}).`,
-      hi: `आपका कुल खर्च ₹${liveExpense} है (चावल ₹2,200, खाद ₹${liveFarming}, मज़दूरी ₹${liveLabour})।`,
-      ta: `உங்கள் மொத்த செலவு ₹${liveExpense} (அரிசி ₹2,200, உரம் ₹${liveFarming}, கூலி ₹${liveLabour}).`,
+      te: `మీ మొత్తం ఖర్చులు ₹${liveExpense} (దుకాణం సరుకు ₹${shopPurchases}, ఎరువులు ₹${liveFarming}, కూలీ ₹${liveLabour}).`,
+      hi: `आपका कुल खर्च ₹${liveExpense} है (दुकान खरीद ₹${shopPurchases}, खाद ₹${liveFarming}, मज़दूरी ₹${liveLabour})।`,
+      ta: `உங்கள் மொத்த செலவு ₹${liveExpense} (கடை சரக்கு ₹${shopPurchases}, உரம் ₹${liveFarming}, கூலி ₹${liveLabour}).`,
     };
     return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 7. Helpful Prompt Guidance When Unrecognized Speech Is Heard
+  // 7. Helpful Prompt Guidance
   actions.push("query_analytics");
   json.analyticsQuery = "guidance";
   const guidanceMap: Record<Language, string> = {
-    te: `మీరు "${rawInput}" అని అడిగారు. ఖచ్చితమైన సమాధానం కోసం: "బియ్యం స్టాక్ ఎంత ఉంది?", "లాభం ఎంత?", "రాహుల్ బాకీ ఎంత?", లేదా హిందీ కస్టమర్ కోసం "2 kilo chawal chahiye" అని అడగండి.`,
-    hi: `आपने "${rawInput}" कहा। सटीक उत्तर के लिए पूछें: "चावल का स्टॉक कितना है?", "मुनाफा कितना हुआ?", "राहुल का उधार कितना है?", या "2 किलो चावल चाहिए"।`,
-    ta: `நீங்கள் "${rawInput}" என்று கேட்டீர்கள். துல்லியமான பதிலுக்கு: "அரிசி இருப்பு எவ்வளவு?", "லாபம் எவ்வளவு?", அல்லது "2 கிலோ அரிசி வேண்டும்" எனக் கேளுங்கள்.`,
+    te: `మీరు "${rawInput}" అని అడిగారు. ఖచ్చితమైన సమాధానం కోసం: "ఈరోజు ఎంత నష్టం?", "బియ్యం స్టాక్ ఎంత ఉంది?", "లాభం ఎంత?", లేదా "రాహుల్ బాకీ ఎంత?" అని అడగండి.`,
+    hi: `आपने "${rawInput}" कहा। सटीक उत्तर के लिए पूछें: "आज कितना नुकसान हुआ?", "चावल का स्टॉक कितना है?", "मुनाफा कितना हुआ?", या "राहुल का उधार कितना है?"।`,
+    ta: `நீங்கள் "${rawInput}" என்று கேட்டீர்கள். துல்லியமான பதிலுக்கு: "இன்று எவ்வளவு நஷ்டம்?", "அரிசி இருப்பு எவ்வளவு?", அல்லது "லாபம் எவ்வளவு?" எனக் கேளுங்கள்.`,
   };
   return { json, shopkeeperReply: guidanceMap[shopkeeperLang] };
 }
