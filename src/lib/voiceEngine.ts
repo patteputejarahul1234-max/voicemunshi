@@ -32,6 +32,8 @@ export interface EducationalVideo {
 
 export interface LiveLedgerContext {
   activeTab: DomainTab;
+  shopkeeperLang: Language;
+  customerLang: Language | "auto";
   totalSales: number;
   totalExpenditure: number;
   totalNetProfit: number;
@@ -40,17 +42,24 @@ export interface LiveLedgerContext {
   labourSpend: number;
   farmingSpend: number;
   reminders: UdhaarReminder[];
+  transactions: Transaction[];
 }
 
 export interface ParsedIntentJSON {
   actions: Array<
-    "log_purchase" | "log_sale" | "set_reminder" | "query_analytics" | "search_video"
+    | "log_purchase"
+    | "log_sale"
+    | "set_reminder"
+    | "query_analytics"
+    | "search_video"
+    | "bridge_translate"
   >;
   normalizedText: string;
+  detectedSpeakerLang: Language;
   purchase?: { item: string; quantityKg: number; amount: number; unitCost: number };
   sale?: { item: string; quantityKg: number; amount: number; profit: number };
   reminder?: { person: string; amount: number; dueWhen: string };
-  analyticsQuery?: "top_profit" | "fertilizer_compare" | "summary";
+  analyticsQuery?: string;
   videoQuery?: string;
 }
 
@@ -61,9 +70,9 @@ export const LANGUAGE_LABELS: Record<Language, { name: string; native: string; t
 };
 
 export const GREETINGS: Record<Language, string> = {
-  te: "నమస్కారం! దయచేసి మైక్రోఫోన్ నొక్కి, మీరు కొన్నవి లేదా అమ్మినవి మరియు మీకు కావలసిన సమాచారం చెప్పండి.",
-  hi: "नमस्कारम! कृपया माइक्रोफ़ोन दबाएं और बताएं कि आपने क्या खरीदा या बेचा है, या कोई जानकारी पूछें।",
-  ta: "வணக்கம்! மைக்ரோஃபோனை அழுத்தி, நீங்கள் வாங்கியது அல்லது விற்றது மற்றும் தேவையான தகவலைச் சொல்லுங்கள்.",
+  te: "నమస్కారం! మైక్రోఫోన్ నొక్కి మీ కొనుగోలు, అమ్మకం లేదా కస్టమర్ ప్రశ్న చెప్పండి.",
+  hi: "नमस्कार! माइक्रोफ़ोन दबाएं और अपनी खरीद, बिक्री या ग्राहक का सवाल बोलें।",
+  ta: "வணக்கம்! மைக்ரோஃபோனை அழுத்தி உங்கள் கொள்முதல், விற்பனை அல்லது வாடிக்கையாளர் கேள்வியைச் சொல்லுங்கள்.",
 };
 
 export const INITIAL_TRANSACTIONS: Transaction[] = [
@@ -71,7 +80,7 @@ export const INITIAL_TRANSACTIONS: Transaction[] = [
     id: "tx-1",
     type: "purchase",
     category: "retail",
-    item: "Rice",
+    item: "Rice (50 kg)",
     quantityKg: 50,
     amount: 2200,
     unitCost: 44,
@@ -82,7 +91,7 @@ export const INITIAL_TRANSACTIONS: Transaction[] = [
     id: "tx-2",
     type: "sale",
     category: "retail",
-    item: "Rice",
+    item: "Rice (40 kg)",
     quantityKg: 40,
     amount: 2400,
     unitCost: 44,
@@ -93,7 +102,7 @@ export const INITIAL_TRANSACTIONS: Transaction[] = [
     id: "tx-3",
     type: "sale",
     category: "retail",
-    item: "Tomatoes",
+    item: "Tomatoes (25 kg)",
     quantityKg: 25,
     amount: 900,
     unitCost: 24,
@@ -176,6 +185,25 @@ export const EDUCATIONAL_VIDEOS: EducationalVideo[] = [
   },
 ];
 
+// Auto-detect whether speaker/customer used Hindi, Tamil, or Telugu (script or romanized keywords)
+export function detectSpokenLanguage(rawInput: string, fallbackLang: Language): Language {
+  if (/[\u0900-\u097F]/.test(rawInput)) return "hi";
+  if (/[\u0B80-\u0BFF]/.test(rawInput)) return "ta";
+  if (/[\u0C00-\u0C7F]/.test(rawInput)) return "te";
+
+  const lower = rawInput.toLowerCase();
+  if (/\b(chahiye|kitna|kitne|bhaiya|de\s*do|dedo|chawal|aata|cheeni|becha|kharida|kya|hai|rupaye)\b/.test(lower)) {
+    return "hi";
+  }
+  if (/\b(vendum|evvalavu|anna|kodu|arisi|thakkali|vengayam|vanginen|vitren|irukku|enna)\b/.test(lower)) {
+    return "ta";
+  }
+  if (/\b(kavali|entha|anna|ivvandi|biyyam|konnanu|ammanu|undi|emi)\b/.test(lower)) {
+    return "te";
+  }
+  return fallbackLang;
+}
+
 function extractAllNumbers(text: string): number[] {
   const matches = text.match(/\d[\d,]*/g);
   if (!matches) return [];
@@ -227,68 +255,128 @@ export function normalizeMixedLanguage(rawInput: string): string {
     text = text.replace(new RegExp(word, "gi"), wordNumbers[word]);
   });
 
-  // Connectors in Telugu/Hindi/Tamil script
   text = text.replace(/(?:అండ్|మరియు|और|மற்றும்)/gi, " and ");
   text = text.replace(/(?:ఫర్|కోసం|के लिए|க்கு)/gi, " for ");
   text = text.replace(/(?:ఫ్రమ్|నుండి|से|இடமிருந்து)/gi, " from ");
 
-  // Units
-  text = text.replace(/(\d+)\s*(?:quintals?|క్వింటాల్|क्विंटल|குவிண்டால்)/gi, (_, num) => `${Number(num) * 100} kg`);
-  text = text.replace(/(\d+)\s*(?:dozens?|డజన్|दर्जन|டஜன்)/gi, (_, num) => `${Number(num) * 12} units`);
+  text = text.replace(
+    /(\d+)\s*(?:quintals?|క్వింటాల్|क्विंटल|குவிண்டால்)/gi,
+    (_, num) => `${Number(num) * 100} kg`
+  );
+  text = text.replace(
+    /(\d+)\s*(?:dozens?|డజన్|दर्जन|டஜன்)/gi,
+    (_, num) => `${Number(num) * 12} units`
+  );
   text = text.replace(/(?:kilos?|kgs?|కేజీస్?|కిలోల?|కిలో|किलो|கிலோ)/gi, "kg");
   text = text.replace(/(?:rupees|rs\.?|రూపాయలు|రూపాయల|रुपये|रुपए|ரூபாய்)/gi, "rupees");
 
-  // Actions
-  text = text.replace(/(?:konnanu|konna|kharida|kharid|vanginen|vangi|purchased|buy|bought|కొన్నాను|కొన్నా|కొనుగోలు|खरीदा|खरीदे|வாங்கினேன்)/gi, "bought");
-  text = text.replace(/(?:ammanu|amma|ammi|becha|bech|vitren|vittu|sell|sold|సోల్డ్?|అమ్మాను|అమ్మా|అమ్మకం|बेचा|बेचे|விற்றேன்)/gi, "sold");
+  // Customer request verbs
+  text = text.replace(
+    /(?:chahiye|de\s*do|dedo|kavali|ivvandi|vendum|kodu|give\s*me|want|wants|चाहिए|दे दो|కావాలి|ఇవ్వండి|வேண்டும்|கொடு)/gi,
+    " customer_wants "
+  );
+
+  // Shopkeeper actions
+  text = text.replace(
+    /(?:konnanu|konna|kharida|kharid|vanginen|vangi|purchased|buy|bought|కొన్నాను|కొన్నా|కొనుగోలు|खरीदा|खरीदे|வாங்கினேன்)/gi,
+    "bought"
+  );
+  text = text.replace(
+    /(?:ammanu|amma|ammi|becha|bech|vitren|vittu|sell|sold|సోల్డ్?|అమ్మాను|అమ్మా|అమ్మకం|बेचा|बेचे|விற்றேன்)/gi,
+    "sold"
+  );
   text = text.replace(/(?:remind|రిమైండ్|రిమైండర్|याद|நினைவூட்டல்)/gi, "remind");
   text = text.replace(/(?:collect|కలెక్ట్|వసూలు|लेने|வசூலிக்க)/gi, "collect");
-  text = text.replace(/(?:bakaya|udhaar|udhar|baaki|baki|appu|kadan|credit|owe|owes|pending|బాకీ|అప్పు|उधार|बाकी|பாக்கி|கடன்)/gi, "udhaar");
+  text = text.replace(
+    /(?:bakaya|udhaar|udhar|baaki|baki|appu|kadan|credit|owe|owes|pending|బాకీ|అప్పు|उधार|बाकी|பாக்கி|கடன்)/gi,
+    "udhaar"
+  );
 
-  // Items & Names
+  // Items
   text = text.replace(/(?:biyyam|chawal|arisi|రైస్|బియ్యం|चावल|அரிசி)/gi, "rice");
   text = text.replace(/(?:tamata|thakkali|టమోటా|టమాటా|टमाटर|தக்காளி)/gi, "tomato");
   text = text.replace(/(?:ullipaya|pyaz|vengayam|ఉల్లిపాయ|प्याज|வெங்காயம்)/gi, "onion");
   text = text.replace(/(?:bangaladumpa|aloo|urulaikizhangu|బంగాళాదుంప|आलू|உருளைக்கிழங்கு)/gi, "potato");
+  text = text.replace(/(?:wheat|godhumalu|gehun|gothumai|గోధుమలు|गेहूं|கோதுமை)/gi, "wheat");
+  text = text.replace(/(?:dal|pappu|paruppu|పప్పు|दाल|பருப்பு)/gi, "dal");
   text = text.replace(/(?:eruvu|khad|uram|ఎరువు|ఎరువులు|खाद|உரம்)/gi, "fertilizer");
   text = text.replace(/(?:kuragayalu|sabzi|vegetables|కూరగాయలు|सब्जी|सब्जियां|காய்கறிகள்)/gi, "vegetables");
-  text = text.replace(/(?:coolie|labour|labor|workers|worker|wage|wages|కూలీ|మనుషులు|వేతనం|मजदूर|मजदूरी|வேலையாட்கள்|கூலி)/gi, "labour");
+  text = text.replace(
+    /(?:coolie|labour|labor|workers|worker|wage|wages|కూలీ|మనుషులు|వేతనం|मजदूर|मजदूरी|வேலையாட்கள்|கூலி)/gi,
+    "labour"
+  );
   text = text.replace(/(?:రాహుల్|राहुल|ராகுல்)/gi, "rahul");
   text = text.replace(/(?:ఆకాష్|आकाश|ஆகாஷ்)/gi, "akash");
 
-  // Time & Analytics
+  // Specific Question Intents
+  text = text.replace(
+    /(?:stock|available|left|remaining|inventory|baki\s*stock|నిల్వ\s*ఉంది|स्टॉक|बाकी\s*है|இருப்பு)/gi,
+    "stock_query"
+  );
+  text = text.replace(
+    /(?:balance|net|overall|total\s*hisab|ఖాతా\s*బ్యాలెన్స్|हिसाब|கணக்கு)/gi,
+    "balance_query"
+  );
   text = text.replace(/(?:repu|kal|nalai|టుమారో|రేపు|कल|நாளை)/gi, "tomorrow");
   text = text.replace(/(?:ee roju|eeroju|aaj|indru|టుడే|ఈరోజు|ఈ రోజు|आज|இன்று)/gi, "today");
   text = text.replace(/(?:labham|munafa|laabam|earnings|income|లాభం|ఆదాయం|मुनाफा|लाभ|லாபம்)/gi, "profit");
   text = text.replace(/(?:kharchu|expense|expenditure|spend|spent|cost|ఖర్చు|खर्च|செலவு)/gi, "expense");
   text = text.replace(/(?:sales?|amakaalu|vikray|వிற்பனை|అమ్మకాలు|बिक्री)/gi, "sales");
   text = text.replace(/(?:rate|price|bhav|vilai|ధర|రేటు|भाव|விலை)/gi, "price");
-  text = text.replace(/(?:entha|how much|kitna|evvalavu|ఎంత|कितना|எவ்வளவு)/gi, "howmuch");
+  text = text.replace(/(?:entha|how much|how many|kitna|kitne|evvalavu|ఎంత|ఎన్ని|कितना|कितने|எவ்வளவு)/gi, "howmuch");
   text = text.replace(/(?:mudatha|leaf curl|disease|problem|ముడత|తెగులు|मुड़ने|சுருட்டல்)/gi, "curl");
-  text = text.replace(/(?:nilva|store|spoil|fresh|నిల్వ|बचाने|சேமிக்கும்)/gi, "store");
+  text = text.replace(/(?:nilva|store|spoil|fresh|బచానే|నిల్వ|बचाने|சேமிக்கும்)/gi, "store");
 
   return text;
 }
+
+const ITEM_LOCAL_NAMES: Record<string, Record<Language, string>> = {
+  Rice: { te: "బియ్యం (Rice)", hi: "चावल (Rice)", ta: "அரிசி (Rice)" },
+  Tomato: { te: "టమోటా (Tomato)", hi: "टमाटर (Tomato)", ta: "தக்காளி (Tomato)" },
+  Onion: { te: "ఉల్లిపాయలు (Onion)", hi: "प्याज (Onion)", ta: "வெங்காயம் (Onion)" },
+  Potato: { te: "బంగాళాదుంపలు (Potato)", hi: "आलू (Potato)", ta: "உருளைக்கிழங்கு (Potato)" },
+  Wheat: { te: "గోధుమలు (Wheat)", hi: "गेहूं (Wheat)", ta: "கோதுமை (Wheat)" },
+  Dal: { te: "పప్పు (Dal)", hi: "दाल (Dal)", ta: "பருப்பு (Dal)" },
+  Fertilizer: { te: "ఎరువులు (Fertilizer)", hi: "खाद (Fertilizer)", ta: "உரம் (Fertilizer)" },
+};
 
 export function parseVoiceCommand(
   rawInput: string,
   unitCostMap: Record<string, number>,
   ctx?: LiveLedgerContext
-): { json: ParsedIntentJSON; reply: Record<Language, string> } {
+): {
+  json: ParsedIntentJSON;
+  shopkeeperReply: string;
+  customerBridgeReply?: { lang: Language; text: string };
+} {
+  const shopkeeperLang = ctx?.shopkeeperLang ?? "te";
+  const autoDetectedLang = detectSpokenLanguage(rawInput, shopkeeperLang);
+  const customerLang: Language =
+    ctx?.customerLang && ctx.customerLang !== "auto"
+      ? ctx.customerLang
+      : autoDetectedLang !== shopkeeperLang
+      ? autoDetectedLang
+      : shopkeeperLang === "te"
+      ? "hi"
+      : "te";
+
   const normalized = normalizeMixedLanguage(rawInput);
   const actions: ParsedIntentJSON["actions"] = [];
   const json: ParsedIntentJSON = {
     actions,
     normalizedText: normalized,
+    detectedSpeakerLang: autoDetectedLang,
   };
 
   const knownItems = ["rice", "tomato", "onion", "potato", "wheat", "dal", "fertilizer"];
   const detectedItemRaw = knownItems.find((it) => normalized.includes(it)) || "Rice";
   const item = detectedItemRaw.charAt(0).toUpperCase() + detectedItemRaw.slice(1);
+  const itemLabelShop = ITEM_LOCAL_NAMES[item]?.[shopkeeperLang] || item;
+  const itemLabelCust = ITEM_LOCAL_NAMES[item]?.[customerLang] || item;
 
-  let activeUnitCost = unitCostMap[item] || 44;
+  const activeUnitCost = unitCostMap[item] || (item === "Tomato" ? 24 : 44);
+  const sellingRate = Math.round(activeUnitCost * 1.18);
 
-  // Live fallback metrics from current screen state
   const liveSales = ctx?.totalSales ?? 3300;
   const liveProfit = ctx?.totalNetProfit ?? 940;
   const liveExpense = ctx?.totalExpenditure ?? 4400;
@@ -297,10 +385,53 @@ export function parseVoiceCommand(
   const liveLabour = ctx?.labourSpend ?? 800;
   const liveFarming = ctx?.farmingSpend ?? 1400;
   const liveReminders = ctx?.reminders ?? INITIAL_REMINDERS;
+  const liveTxs = ctx?.transactions ?? INITIAL_TRANSACTIONS;
   const totalUdhaar = liveReminders.reduce((sum, r) => sum + r.amount, 0);
   const currentTab = ctx?.activeTab ?? "all";
 
-  // 1. Purchase Detection
+  // 1. CROSS-LANGUAGE CUSTOMER BRIDGE
+  const isCrossLanguageCustomer =
+    autoDetectedLang !== shopkeeperLang || normalized.includes("customer_wants");
+
+  if (
+    isCrossLanguageCustomer &&
+    (normalized.includes("customer_wants") ||
+      normalized.includes("price") ||
+      normalized.includes("howmuch") ||
+      normalized.includes("stock_query")) &&
+    !normalized.includes("bought") &&
+    !normalized.includes("sold")
+  ) {
+    const qtyMatch = normalized.match(/(\d+)\s*kg/i);
+    const qty = qtyMatch ? Number(qtyMatch[1]) : 1;
+    const totalBill = qty * sellingRate;
+
+    actions.push("bridge_translate");
+
+    const shopAlertMap: Record<Language, string> = {
+      te: `కస్టమర్ (${LANGUAGE_LABELS[customerLang].name}) ${qty} కిలోల ${itemLabelShop} అడుగుతున్నారు. అమ్మకపు ధర కిలో ₹${sellingRate} చొప్పున మొత్తం బిల్లు ₹${totalBill}.`,
+      hi: `ग्राहक (${LANGUAGE_LABELS[customerLang].name}) ${qty} किलो ${itemLabelShop} मांग रहे हैं। बिक्री दर ₹${sellingRate}/किलो के हिसाब से कुल बिल ₹${totalBill} है।`,
+      ta: `வாடிக்கையாளர் (${LANGUAGE_LABELS[customerLang].name}) ${qty} கிலோ ${itemLabelShop} கேட்கிறார். கிலோ ₹${sellingRate} வீதம் மொத்த பில் ₹${totalBill}.`,
+    };
+
+    const customerReplyMap: Record<Language, string> = {
+      te: `${qty} కిలోల ${itemLabelCust} సిద్ధంగా ఉంది. కిలో ₹${sellingRate} చొప్పున మొత్తం ₹${totalBill} అవుతుంది.`,
+      hi: `जी हाँ, ${qty} किलो ${itemLabelCust} उपलब्ध है। ₹${sellingRate} प्रति किलो के हिसाब से कुल ₹${totalBill} होंगे।`,
+      ta: `ஆம், ${qty} கிலோ ${itemLabelCust} உள்ளது. கிலோ ₹${sellingRate} வீதம் மொத்தம் ₹${totalBill} ஆகும்.`,
+    };
+
+    return {
+      json,
+      shopkeeperReply: shopAlertMap[shopkeeperLang],
+      customerBridgeReply: {
+        lang: customerLang,
+        text: customerReplyMap[customerLang],
+      },
+    };
+  }
+
+  // 2. Purchase Detection
+  let calculatedUnitCost = activeUnitCost;
   if (normalized.includes("bought")) {
     const purchaseClause = normalized.split(/\b(?:sold|and|remind|udhaar)\b/i)[0] || normalized;
     const qtyMatch = purchaseClause.match(/(\d+)\s*kg/i);
@@ -309,13 +440,13 @@ export function parseVoiceCommand(
     if (qtyMatch || allNums.length > 0) {
       const qty = qtyMatch ? Number(qtyMatch[1]) : 50;
       const cost = allNums.find((n) => n !== qty && n >= 10) ?? qty * activeUnitCost;
-      activeUnitCost = qty > 0 ? Math.round((cost / qty) * 100) / 100 : activeUnitCost;
+      calculatedUnitCost = qty > 0 ? Math.round((cost / qty) * 100) / 100 : activeUnitCost;
       actions.push("log_purchase");
-      json.purchase = { item, quantityKg: qty, amount: cost, unitCost: activeUnitCost };
+      json.purchase = { item, quantityKg: qty, amount: cost, unitCost: calculatedUnitCost };
     }
   }
 
-  // 2. Sale Detection
+  // 3. Sale Detection
   if (normalized.includes("sold")) {
     const soldIdx = normalized.indexOf("sold");
     const afterSold = normalized.slice(soldIdx);
@@ -325,15 +456,16 @@ export function parseVoiceCommand(
 
     if (qtyMatch || allNums.length > 0) {
       const qty = qtyMatch ? Number(qtyMatch[1]) : 10;
-      const revenue = allNums.find((n) => n !== qty && n >= 10) ?? Math.round(qty * (activeUnitCost + 8));
-      const cogs = qty * activeUnitCost;
+      const revenue =
+        allNums.find((n) => n !== qty && n >= 10) ?? Math.round(qty * (calculatedUnitCost + 8));
+      const cogs = qty * calculatedUnitCost;
       const profit = Math.round(revenue - cogs);
       actions.push("log_sale");
       json.sale = { item, quantityKg: qty, amount: revenue, profit };
     }
   }
 
-  // 3. Udhaar / Credit Reminder or Inquiry
+  // 4. Udhaar / Credit Reminder or Inquiry
   const reminderNumberMatch = normalized.match(
     /(?:collect|udhaar|remind.*?)\s+(\d[\d,]*)\s*(?:rupees)?\s*(?:from\s+)?([a-z\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF]+)?/i
   );
@@ -357,42 +489,49 @@ export function parseVoiceCommand(
     normalized.includes("customer")
   ) {
     actions.push("query_analytics");
-    json.analyticsQuery = "summary";
+    json.analyticsQuery = "udhaar_list";
     const listTe = liveReminders.map((r) => `${r.person} నుండి ₹${r.amount} (${r.dueWhen})`).join(", ");
     const listHi = liveReminders.map((r) => `${r.person} से ₹${r.amount} (${r.dueWhen})`).join(", ");
     const listTa = liveReminders.map((r) => `${r.person} இடம் ₹${r.amount} (${r.dueWhen})`).join(", ");
 
-    return {
-      json,
-      reply: {
-        te: `మీకు రావాల్సిన బాకీ వివరాలు: ${listTe} — మొత్తం ₹${totalUdhaar} బాకీ ఉంది.`,
-        hi: `आपका कुल बकाया ₹${totalUdhaar} है: ${listHi} लेने हैं।`,
-        ta: `உங்களுக்கு வரவேண்டிய மொத்த பாக்கி ₹${totalUdhaar}: ${listTa} வரவேண்டியுள்ளது.`,
-      },
+    const replyMap: Record<Language, string> = {
+      te: `మీకు రావాల్సిన బాకీ వివరాలు: ${listTe} — మొత్తం ₹${totalUdhaar} బాకీ ఉంది.`,
+      hi: `आपका कुल बकाया ₹${totalUdhaar} है: ${listHi} लेने हैं।`,
+      ta: `உங்களுக்கு வரவேண்டிய மொத்த பாக்கி ₹${totalUdhaar}: ${listTa} வரவேண்டியுள்ளது.`,
     };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 4. Log Purchase / Sale / Reminder Confirmation Reply
+  // 5. Log Purchase / Sale / Reminder Confirmation Reply
   if (json.purchase || json.sale || json.reminder) {
     if (json.purchase && !json.sale && !json.reminder) {
-      return {
-        json,
-        reply: {
-          te: `${json.purchase.quantityKg} కిలోల ${json.purchase.item} ₹${json.purchase.amount} ఖర్చుతో (కిలో ₹${json.purchase.unitCost}) ఖాతాలో నమోదు చేయబడింది.`,
-          hi: `${json.purchase.quantityKg} किलो ${json.purchase.item} ₹${json.purchase.amount} के खर्च (₹${json.purchase.unitCost}/किलो) के साथ दर्ज कर लिया गया है।`,
-          ta: `${json.purchase.quantityKg} கிலோ ${json.purchase.item} ₹${json.purchase.amount} செலவில் (கிலோ ₹${json.purchase.unitCost}) கணக்கில் சேர்க்கப்பட்டுள்ளது.`,
-        },
+      const replyMap: Record<Language, string> = {
+        te: `${json.purchase.quantityKg} కిలోల ${itemLabelShop} ₹${json.purchase.amount} ఖర్చుతో (కిలో ₹${json.purchase.unitCost}) ఖాతాలో నమోదు చేయబడింది.`,
+        hi: `${json.purchase.quantityKg} किलो ${itemLabelShop} ₹${json.purchase.amount} के खर्च (₹${json.purchase.unitCost}/किलो) के साथ दर्ज कर लिया गया है।`,
+        ta: `${json.purchase.quantityKg} கிலோ ${itemLabelShop} ₹${json.purchase.amount} செலவில் (கிலோ ₹${json.purchase.unitCost}) கணக்கில் சேர்க்கப்பட்டுள்ளது.`,
       };
+      return { json, shopkeeperReply: replyMap[shopkeeperLang] };
     }
 
     if (json.sale && !json.purchase && !json.reminder) {
+      const replyMap: Record<Language, string> = {
+        te: `${json.sale.quantityKg} కిలోల ${itemLabelShop} ₹${json.sale.amount} కు అమ్మకం నమోదైంది. ఈ అమ్మకంపై మీకు ₹${json.sale.profit} లాభం వచ్చింది.`,
+        hi: `${json.sale.quantityKg} किलो ${itemLabelShop} ₹${json.sale.amount} में बिक्री दर्ज हो गई है। इस पर आपको ₹${json.sale.profit} का लाभ हुआ है।`,
+        ta: `${json.sale.quantityKg} கிலோ ${itemLabelShop} ₹${json.sale.amount} க்கு விற்பனை பதிவானது. இதில் உங்களுக்கு ₹${json.sale.profit} லாபம் கிடைத்துள்ளது.`,
+      };
       return {
         json,
-        reply: {
-          te: `${json.sale.quantityKg} కిలోల ${json.sale.item} ₹${json.sale.amount} కు అమ్మకం నమోదైంది. ఈ అమ్మకంపై మీకు ₹${json.sale.profit} లాభం వచ్చింది.`,
-          hi: `${json.sale.quantityKg} किलो ${json.sale.item} ₹${json.sale.amount} में बिक्री दर्ज हो गई है। इस पर आपको ₹${json.sale.profit} का लाभ हुआ है।`,
-          ta: `${json.sale.quantityKg} கிலோ ${json.sale.item} ₹${json.sale.amount} க்கு விற்பனை பதிவானது. இதில் உங்களுக்கு ₹${json.sale.profit} லாபம் கிடைத்துள்ளது.`,
-        },
+        shopkeeperReply: replyMap[shopkeeperLang],
+        customerBridgeReply:
+          autoDetectedLang !== shopkeeperLang
+            ? {
+                lang: customerLang,
+                text:
+                  customerLang === "hi"
+                    ? `${json.sale.quantityKg} किलो ${itemLabelCust} का बिल ₹${json.sale.amount} दर्ज हो गया है। धन्यवाद!`
+                    : `${json.sale.quantityKg} கிலோ ${itemLabelCust} பில் ₹${json.sale.amount} பதிவானது. நன்றி!`,
+              }
+            : undefined,
       };
     }
 
@@ -400,43 +539,59 @@ export function parseVoiceCommand(
     const remPerson = json.reminder?.person ?? "Rahul";
     const remAmt = json.reminder?.amount ?? 300;
 
-    return {
-      json,
-      reply: {
-        te: `మీకు ₹${profitVal} లాభం వచ్చింది. అలాగే రేపు ${remPerson} నుండి ₹${remAmt} వసూలు చేయాలని రిమైండర్ జోడించబడింది.`,
-        hi: `इस बिक्री पर आपको ₹${profitVal} का लाभ हुआ है। साथ ही कल ${remPerson} से ₹${remAmt} लेने का रिमाइंडर जोड़ दिया गया है।`,
-        ta: `உங்களுக்கு ₹${profitVal} லாபம் கிடைத்துள்ளது. மேலும் நாளை ${remPerson} இடமிருந்து ₹${remAmt} வசூலிக்க நினைவூட்டல் சேர்க்கப்பட்டுள்ளது.`,
-      },
+    const replyMap: Record<Language, string> = {
+      te: `మీకు ₹${profitVal} లాభం వచ్చింది. అలాగే రేపు ${remPerson} నుండి ₹${remAmt} వసూలు చేయాలని రిమైండర్ జోడించబడింది.`,
+      hi: `इस बिक्री पर आपको ₹${profitVal} का लाभ हुआ है। साथ ही कल ${remPerson} से ₹${remAmt} लेने का रिमाइंडर जोड़ दिया गया है।`,
+      ta: `உங்களுக்கு ₹${profitVal} லாபம் கிடைத்துள்ளது. மேலும் நாளை ${remPerson} இடமிருந்து ₹${remAmt} வசூலிக்க நினைவூட்டல் சேர்க்கப்பட்டுள்ளது.`,
     };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 5. Domain-Specific Questions (Live Numbers)
+  // 6A. Stock / Inventory Query
+  if (normalized.includes("stock_query")) {
+    const boughtQty = liveTxs
+      .filter((t) => t.type === "purchase" && t.item.toLowerCase().includes(detectedItemRaw))
+      .reduce((s, t) => s + t.quantityKg, 0);
+    const soldQty = liveTxs
+      .filter((t) => t.type === "sale" && t.item.toLowerCase().includes(detectedItemRaw))
+      .reduce((s, t) => s + t.quantityKg, 0);
+    const remainingKg = Math.max(0, boughtQty - soldQty);
+
+    actions.push("query_analytics");
+    json.analyticsQuery = "stock";
+    const replyMap: Record<Language, string> = {
+      te: `మీ దుకాణంలో ${itemLabelShop} మొత్తం కొనుగోలు ${boughtQty} కిలోలు, అమ్మకం ${soldQty} కిలోలు. ప్రస్తుతం ${remainingKg} కిలోల నిల్వ (Stock) ఉంది.`,
+      hi: `आपकी दुकान में ${itemLabelShop} की कुल खरीद ${boughtQty} किलो और बिक्री ${soldQty} किलो है। अभी ${remainingKg} किलो स्टॉक बचा है।`,
+      ta: `உங்கள் கடையில் ${itemLabelShop} மொத்த கொள்முதல் ${boughtQty} கிலோ, விற்பனை ${soldQty} கிலோ. தற்போது ${remainingKg} கிலோ இருப்பு உள்ளது.`,
+    };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
+  }
+
+  // 6B. Labour Query
   if (normalized.includes("labour")) {
     actions.push("query_analytics");
-    json.analyticsQuery = "summary";
-    return {
-      json,
-      reply: {
-        te: `కూలీ వేతనాల కోసం ఇప్పటివరకు మొత్తం ₹${liveLabour} చెల్లించబడింది (రోజువారీ వేతనం ₹400).`,
-        hi: `मज़दूरी के लिए अब तक कुल ₹${liveLabour} का भुगतान किया गया है (दैनिक मज़दूरी ₹400)।`,
-        ta: `வேலையாட்கள் கூலிக்காக இதுவரை மொத்தம் ₹${liveLabour} வழங்கப்பட்டுள்ளது (தினக்கூலி ₹400).`,
-      },
+    json.analyticsQuery = "labour";
+    const replyMap: Record<Language, string> = {
+      te: `కూలీ వేతనాల కోసం ఇప్పటివరకు మొత్తం ₹${liveLabour} చెల్లించబడింది (రోజువారీ వేతనం ₹400).`,
+      hi: `मज़दूरी के लिए अब तक कुल ₹${liveLabour} का भुगतान किया गया है (दैनिक मज़दूरी ₹400)।`,
+      ta: `வேலையாட்கள் கூலிக்காக இதுவரை மொத்தம் ₹${liveLabour} வழங்கப்பட்டுள்ளது (தினக்கூலி ₹400).`,
     };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
+  // 6C. Fertilizer / Season Comparison Query
   if (normalized.includes("fertilizer") || normalized.includes("season")) {
     actions.push("query_analytics");
-    json.analyticsQuery = "fertilizer_compare";
-    return {
-      json,
-      reply: {
-        te: `గత సీజన్‌తో పోలిస్తే ఈ సీజన్‌లో మీరు ఎరువులపై ₹400 తక్కువ ఖర్చు చేశారు (ప్రస్తుత వ్యవసాయ ఖర్చు ₹${liveFarming}).`,
-        hi: `पिछले सीज़न की तुलना में इस सीज़न में आपने खाद पर ₹400 कम खर्च किए हैं (वर्तमान कृषि खर्च ₹${liveFarming})।`,
-        ta: `கடந்த பருவத்தை விட இந்த பருவத்தில் உரத்திற்கு ₹400 குறைவாக செலவிட்டுள்ளீர்கள் (தற்போதைய விவசாயச் செலவு ₹${liveFarming}).`,
-      },
+    json.analyticsQuery = "fertilizer";
+    const replyMap: Record<Language, string> = {
+      te: `గత సీజన్‌తో పోలిస్తే ఈ సీజన్‌లో మీరు ఎరువులపై ₹400 తక్కువ ఖర్చు చేశారు (ప్రస్తుత వ్యవసాయ ఖర్చు ₹${liveFarming}).`,
+      hi: `पिछले सीज़न की तुलना में इस सीज़न में आपने खाद पर ₹400 कम खर्च किए हैं (वर्तमान कृषि खर्च ₹${liveFarming})।`,
+      ta: `கடந்த பருவத்தை விட இந்த பருவத்தில் உரத்திற்கு ₹400 குறைவாக செலவிட்டுள்ளீர்கள் (தற்போதைய விவசாயச் செலவு ₹${liveFarming}).`,
     };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
+  // 6D. Profit / Best Item Query
   if (
     normalized.includes("profit") ||
     normalized.includes("best") ||
@@ -444,44 +599,40 @@ export function parseVoiceCommand(
     normalized.includes("last week")
   ) {
     actions.push("query_analytics");
-    json.analyticsQuery = "top_profit";
-    return {
-      json,
-      reply: {
-        te: `మీకు అత్యధికంగా ${liveTopProduct} నుండి ₹${liveTopProfit} లాభం వచ్చింది. మొత్తం నికర లాభం ₹${liveProfit} గా ఉంది.`,
-        hi: `आपको सबसे ज्यादा ${liveTopProduct} से ₹${liveTopProfit} का मुनाफा हुआ है। कुल शुद्ध लाभ ₹${liveProfit} है।`,
-        ta: `உங்களுக்கு அதிகபட்சமாக ${liveTopProduct} மூலம் ₹${liveTopProfit} லாபம் கிடைத்துள்ளது. மொத்த நிகர லாபம் ₹${liveProfit} ஆகும்.`,
-      },
+    json.analyticsQuery = "profit";
+    const replyMap: Record<Language, string> = {
+      te: `మీకు అత్యధికంగా ${liveTopProduct} నుండి ₹${liveTopProfit} లాభం వచ్చింది. మొత్తం నికర లాభం ₹${liveProfit} గా ఉంది.`,
+      hi: `आपको सबसे ज्यादा ${liveTopProduct} से ₹${liveTopProfit} का मुनाफा हुआ है। कुल शुद्ध लाभ ₹${liveProfit} है।`,
+      ta: `உங்களுக்கு அதிகபட்சமாக ${liveTopProduct} மூலம் ₹${liveTopProfit} லாபம் கிடைத்துள்ளது. மொத்த நிகர லாபம் ₹${liveProfit} ஆகும்.`,
     };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
+  // 6E. Total Sales Query
   if (normalized.includes("sales")) {
     actions.push("query_analytics");
-    json.analyticsQuery = "summary";
-    return {
-      json,
-      reply: {
-        te: `మీ దుకాణంలో ఇప్పటివరకు మొత్తం అమ్మకాలు ₹${liveSales} మరియు నికర లాభం ₹${liveProfit} నమోదయ్యాయి.`,
-        hi: `आपकी दुकान में अब तक कुल बिक्री ₹${liveSales} और शुद्ध लाभ ₹${liveProfit} दर्ज हुए हैं।`,
-        ta: `உங்கள் கடையில் இதுவரை மொத்த விற்பனை ₹${liveSales} மற்றும் நிகர லாபம் ₹${liveProfit} பதிவாகியுள்ளன.`,
-      },
+    json.analyticsQuery = "sales";
+    const replyMap: Record<Language, string> = {
+      te: `మీ దుకాణంలో ఇప్పటివరకు మొత్తం అమ్మకాలు ₹${liveSales} నమోదయ్యాయి (నికర లాభం ₹${liveProfit}).`,
+      hi: `आपकी दुकान में अब तक कुल बिक्री ₹${liveSales} दर्ज हुई है (शुद्ध लाभ ₹${liveProfit})।`,
+      ta: `உங்கள் கடையில் இதுவரை மொத்த விற்பனை ₹${liveSales} பதிவாகியுள்ளது (நிகர லாபம் ₹${liveProfit}).`,
     };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
+  // 6F. Price / Rate Query
   if (normalized.includes("price")) {
     actions.push("query_analytics");
-    json.analyticsQuery = "summary";
-    return {
-      json,
-      reply: {
-        te: `ప్రస్తుతం ${item} కొనుగోలు ధర కిలో ₹${activeUnitCost} గా నమోదైంది.`,
-        hi: `वर्तमान में ${item} का खरीद भाव ₹${activeUnitCost} प्रति किलो दर्ज है।`,
-        ta: `தற்போது ${item} கொள்முதல் விலை கிலோ ₹${activeUnitCost} எனப் பதிவாகியுள்ளது.`,
-      },
+    json.analyticsQuery = "price";
+    const replyMap: Record<Language, string> = {
+      te: `${itemLabelShop} కొనుగోలు ధర కిలో ₹${activeUnitCost} మరియు కస్టమర్ అమ్మకపు ధర కిలో ₹${sellingRate}.`,
+      hi: `${itemLabelShop} का खरीद भाव ₹${activeUnitCost}/किलो और ग्राहक बिक्री दर ₹${sellingRate}/किलो है।`,
+      ta: `${itemLabelShop} கொள்முதல் விலை கிலோ ₹${activeUnitCost} மற்றும் விற்பனை விலை கிலோ ₹${sellingRate}.`,
     };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 6. Educational Video Query Detection
+  // 6G. Educational Video Query
   if (
     normalized.includes("curl") ||
     normalized.includes("twisted") ||
@@ -494,85 +645,65 @@ export function parseVoiceCommand(
   ) {
     actions.push("search_video");
     json.videoQuery = normalized;
-    return {
-      json,
-      reply: {
-        te: "మీ ప్రశ్నకు సంబంధించిన వ్యవసాయ & నిల్వ వీడియో మరియు రెండు లైన్ల సారాంశం స్క్రీన్‌పై చూపబడింది.",
-        hi: "आपके सवाल से जुड़ा कृषि और भंडारण वीडियो तथा दो लाइन का सारांश स्क्रीन पर दिखाया गया है।",
-        ta: "உங்கள் கேள்விக்கான விவசாயம் மற்றும் சேமிப்பு வீடியோ மற்றும் இரண்டு வரி சுருக்கம் திரையில் காட்டப்பட்டுள்ளது.",
-      },
+    const replyMap: Record<Language, string> = {
+      te: "మీ ప్రశ్నకు సంబంధించిన వ్యవసాయ & నిల్వ వీడియో మరియు రెండు లైన్ల సారాంశం స్క్రీన్‌పై చూపబడింది.",
+      hi: "आपके सवाल से जुड़ा कृषि और भंडारण वीडियो तथा दो लाइन का सारांश स्क्रीन पर दिखाया गया है।",
+      ta: "உங்கள் கேள்விக்கான விவசாயம் மற்றும் சேமிப்பு வீடியோ மற்றும் இரண்டு வரி சுருக்கம் திரையில் காட்டப்பட்டுள்ளது.",
     };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 7. Tab-Aware Expense / General Inquiry
+  // 6H. Net Balance Query
+  if (normalized.includes("balance_query")) {
+    const netCashflow = liveSales - liveExpense;
+    actions.push("query_analytics");
+    json.analyticsQuery = "balance";
+    const replyMap: Record<Language, string> = {
+      te: `మొత్తం అమ్మకాలు ₹${liveSales}, మొత్తం ఖర్చులు ₹${liveExpense}, నికర లాభం ₹${liveProfit}, మరియు కస్టమర్ల నుండి రావాల్సిన బాకీ ₹${totalUdhaar} (నికర నగదు వ్యత్యాసం ₹${netCashflow}).`,
+      hi: `कुल बिक्री ₹${liveSales}, कुल खर्च ₹${liveExpense}, शुद्ध लाभ ₹${liveProfit}, और कुल बकाया ₹${totalUdhaar} है।`,
+      ta: `மொத்த விற்பனை ₹${liveSales}, மொத்த செலவு ₹${liveExpense}, நிகர லாபம் ₹${liveProfit}, மற்றும் வரவேண்டிய பாக்கி ₹${totalUdhaar}.`,
+    };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
+  }
+
+  // 6I. Expenditure Query (Tab-aware)
   if (normalized.includes("expense") || normalized.includes("howmuch")) {
     actions.push("query_analytics");
-    json.analyticsQuery = "summary";
+    json.analyticsQuery = "expense";
 
     if (currentTab === "labour") {
-      return {
-        json,
-        reply: {
-          te: `కూలీ విభాగంలో ఇప్పటివరకు మొత్తం ₹${liveLabour} వేతనాలు చెల్లించబడ్డాయి.`,
-          hi: `मज़दूरी अनुभाग में अब तक कुल ₹${liveLabour} का भुगतान किया गया है।`,
-          ta: `வேலையாட்கள் பிரிவில் இதுவரை மொத்தம் ₹${liveLabour} கூலி வழங்கப்பட்டுள்ளது.`,
-        },
+      const replyMap: Record<Language, string> = {
+        te: `కూలీ విభాగంలో ఇప్పటివరకు మొత్తం ₹${liveLabour} వేతనాలు చెల్లించబడ్డాయి.`,
+        hi: `मज़दूरी अनुभाग में अब तक कुल ₹${liveLabour} का भुगतान किया गया है।`,
+        ta: `வேலையாட்கள் பிரிவில் இதுவரை மொத்தம் ₹${liveLabour} கூலி வழங்கப்பட்டுள்ளது.`,
       };
+      return { json, shopkeeperReply: replyMap[shopkeeperLang] };
     }
 
     if (currentTab === "farming") {
-      return {
-        json,
-        reply: {
-          te: `వ్యవసాయ విభాగంలో ఈ సీజన్ ఎరువుల ఖర్చు ₹${liveFarming} (గత సీజన్ కంటే ₹400 తక్కువ).`,
-          hi: `खेती अनुभाग में इस सीज़न का खाद खर्च ₹${liveFarming} है (पिछले सीज़न से ₹400 कम)।`,
-          ta: `விவசாயப் பிரிவில் இந்த பருவ உரச் செலவு ₹${liveFarming} (கடந்த பருவத்தை விட ₹400 குறைவு).`,
-        },
+      const replyMap: Record<Language, string> = {
+        te: `వ్యవసాయ విభాగంలో ఈ సీజన్ ఎరువుల ఖర్చు ₹${liveFarming} (గత సీజన్ కంటే ₹400 తక్కువ).`,
+        hi: `खेती अनुभाग में इस सीज़न का खाद खर्च ₹${liveFarming} है (पिछले सीज़न से ₹400 कम)।`,
+        ta: `விவசாயப் பிரிவில் இந்த பருவ உரச் செலவு ₹${liveFarming} (கடந்த பருவத்தை விட ₹400 குறைவு).`,
       };
+      return { json, shopkeeperReply: replyMap[shopkeeperLang] };
     }
 
-    return {
-      json,
-      reply: {
-        te: `మీ మొత్తం అమ్మకాలు ₹${liveSales}, మొత్తం ఖర్చులు ₹${liveExpense}, నికర లాభం ₹${liveProfit}, మరియు రావాల్సిన బాకీ ₹${totalUdhaar} ఉంది.`,
-        hi: `आपकी कुल बिक्री ₹${liveSales}, कुल खर्च ₹${liveExpense}, शुद्ध लाभ ₹${liveProfit}, और कुल बकाया ₹${totalUdhaar} है।`,
-        ta: `உங்கள் மொத்த விற்பனை ₹${liveSales}, மொத்த செலவு ₹${liveExpense}, நிகர லாபம் ₹${liveProfit}, மற்றும் வரவேண்டிய பாக்கி ₹${totalUdhaar} ஆகும்.`,
-      },
+    const replyMap: Record<Language, string> = {
+      te: `మీ మొత్తం ఖర్చులు ₹${liveExpense} (బియ్యం ₹2,200, ఎరువులు ₹${liveFarming}, కూలీ ₹${liveLabour}).`,
+      hi: `आपका कुल खर्च ₹${liveExpense} है (चावल ₹2,200, खाद ₹${liveFarming}, मज़दूरी ₹${liveLabour})।`,
+      ta: `உங்கள் மொத்த செலவு ₹${liveExpense} (அரிசி ₹2,200, உரம் ₹${liveFarming}, கூலி ₹${liveLabour}).`,
     };
+    return { json, shopkeeperReply: replyMap[shopkeeperLang] };
   }
 
-  // 8. Smart Tab-Aware Summary for Any Other Spoken Question
+  // 7. Helpful Prompt Guidance When Unrecognized Speech Is Heard
   actions.push("query_analytics");
-  json.analyticsQuery = "summary";
-
-  if (currentTab === "labour") {
-    return {
-      json,
-      reply: {
-        te: `కూలీ విభాగం సారాంశం: ఇప్పటివరకు చెల్లించిన మొత్తం కూలీ ₹${liveLabour} (రోజువారీ వేతనం ₹400). కొత్త కూలీని జోడించడానికి "+ Add 1 Worker" నొక్కండి.`,
-        hi: `मज़दूरी सारांश: अब तक भुगतान की गई कुल मज़दूरी ₹${liveLabour} है (दैनिक दर ₹400)।`,
-        ta: `வேலையாட்கள் சுருக்கம்: இதுவரை வழங்கப்பட்ட மொத்த கூலி ₹${liveLabour} (தினக்கூலி ₹400).`,
-      },
-    };
-  }
-
-  if (currentTab === "farming") {
-    return {
-      json,
-      reply: {
-        te: `వ్యవసాయ విభాగం సారాంశం: ఈ సీజన్ ఎరువుల ఖర్చు ₹${liveFarming} (గత సీజన్ కంటే ₹400 ఆదా). పంట సమస్యల కోసం "Videos" విభాగం చూడండి.`,
-        hi: `खेती सारांश: इस सीज़न का खाद खर्च ₹${liveFarming} है (पिछले सीज़न से ₹400 की बचत)।`,
-        ta: `விவசாய சுருக்கம்: இந்த பருவ உரச் செலவு ₹${liveFarming} (கடந்த பருவத்தை விட ₹400 சேமிப்பு).`,
-      },
-    };
-  }
-
-  return {
-    json,
-    reply: {
-      te: `మీ దుకాణం సారాంశం: మొత్తం అమ్మకాలు ₹${liveSales}, నికర లాభం ₹${liveProfit}, మరియు రాహుల్, ఆకాష్ నుండి మొత్తం ₹${totalUdhaar} బాకీ రావాలి.`,
-      hi: `आपकी दुकान का सारांश: कुल बिक्री ₹${liveSales}, शुद्ध लाभ ₹${liveProfit}, और राहुल व आकाश से कुल ₹${totalUdhaar} बकाया लेना है।`,
-      ta: `உங்கள் கடை சுருக்கம்: மொத்த விற்பனை ₹${liveSales}, நிகர லாபம் ₹${liveProfit}, மற்றும் ராகுல், ஆகாஷிடம் மொத்தம் ₹${totalUdhaar} பாக்கி வரவேண்டியுள்ளது.`,
-    },
+  json.analyticsQuery = "guidance";
+  const guidanceMap: Record<Language, string> = {
+    te: `మీరు "${rawInput}" అని అడిగారు. ఖచ్చితమైన సమాధానం కోసం: "బియ్యం స్టాక్ ఎంత ఉంది?", "లాభం ఎంత?", "రాహుల్ బాకీ ఎంత?", లేదా హిందీ కస్టమర్ కోసం "2 kilo chawal chahiye" అని అడగండి.`,
+    hi: `आपने "${rawInput}" कहा। सटीक उत्तर के लिए पूछें: "चावल का स्टॉक कितना है?", "मुनाफा कितना हुआ?", "राहुल का उधार कितना है?", या "2 किलो चावल चाहिए"।`,
+    ta: `நீங்கள் "${rawInput}" என்று கேட்டீர்கள். துல்லியமான பதிலுக்கு: "அரிசி இருப்பு எவ்வளவு?", "லாபம் எவ்வளவு?", அல்லது "2 கிலோ அரிசி வேண்டும்" எனக் கேளுங்கள்.`,
   };
+  return { json, shopkeeperReply: guidanceMap[shopkeeperLang] };
 }
